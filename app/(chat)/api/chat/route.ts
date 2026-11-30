@@ -135,6 +135,7 @@ import {
   getUserHomeLocation,
   getUserSoul,
   saveChat,
+  saveDocument,
   saveMessages,
   updateMessage,
 } from "@/lib/db/queries";
@@ -1042,6 +1043,13 @@ export async function POST(request: Request) {
                     ...createVisualStudioTools({
                       userId: session.user.id,
                       ledger: execution.ledger,
+                      saveHtmlDocument: async (doc) => {
+                        await saveDocument({
+                          ...doc,
+                          kind: "html",
+                          userId: session.user.id,
+                        });
+                      },
                     }),
                     createExcalidrawDiagram: createExcalidrawDiagramTool(),
                     ...(isRoutinesEnabled()

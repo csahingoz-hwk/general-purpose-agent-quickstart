@@ -781,6 +781,7 @@ test("Visual Routing: dashboard, diagram, infographic, and HTML page intents (EN
     prompt: string;
     expectedTool:
       | "buildHtmlPageOrDashboard"
+      | "createDocument"
       | "createExcalidrawDiagram"
       | "generateInfographic";
   }> = [
@@ -793,8 +794,9 @@ test("Visual Routing: dashboard, diagram, infographic, and HTML page intents (EN
       expectedTool: "buildHtmlPageOrDashboard",
     },
     {
+      // Phase 1: pages (not data dashboards) become a real `html` document.
       prompt: "Create a single-file HTML page summarizing our product roadmap",
-      expectedTool: "buildHtmlPageOrDashboard",
+      expectedTool: "createDocument",
     },
     {
       prompt: "Draw a microservice architecture diagram in Excalidraw",

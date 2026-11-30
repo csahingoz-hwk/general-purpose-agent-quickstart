@@ -37,7 +37,8 @@ export const codeDocumentHandler = createDocumentHandler<"code">({
       ...artifactSettings(
         `${codePrompt}${extraNewsBlock}\n\nOutput ONLY the code. No explanations, no markdown fences, no wrapping.`,
         title,
-        abortSignal
+        abortSignal,
+        "code"
       ),
     });
 
@@ -77,7 +78,8 @@ export const codeDocumentHandler = createDocumentHandler<"code">({
       ...artifactSettings(
         `${updateDocumentPrompt(document.content, "code")}\n\nOutput ONLY the complete updated code. No explanations, no markdown fences, no wrapping.`,
         description,
-        abortSignal
+        abortSignal,
+        "code"
       ),
     });
 

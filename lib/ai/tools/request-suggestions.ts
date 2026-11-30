@@ -52,7 +52,8 @@ export const requestSuggestions = ({
         ...artifactSettings(
           "Offer up to 5 writing suggestions using full sentences; describe each change.",
           document.content,
-          abortSignal
+          abortSignal,
+          "suggestions"
         ),
         output: Output.array({
           element: z.object({

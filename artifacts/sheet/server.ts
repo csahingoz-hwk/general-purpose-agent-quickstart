@@ -14,7 +14,8 @@ export const sheetDocumentHandler = createDocumentHandler<"sheet">({
       ...artifactSettings(
         `${sheetPrompt}\n\nOutput ONLY the raw CSV data. No explanations, no markdown fences.`,
         title,
-        abortSignal
+        abortSignal,
+        "sheet"
       ),
     });
 
@@ -54,7 +55,8 @@ export const sheetDocumentHandler = createDocumentHandler<"sheet">({
       ...artifactSettings(
         `${updateDocumentPrompt(document.content, "sheet")}\n\nOutput ONLY the raw CSV data. No explanations, no markdown fences.`,
         description,
-        abortSignal
+        abortSignal,
+        "sheet"
       ),
     });
 

@@ -1,6 +1,8 @@
 import type { UIMessageStreamWriter } from "ai";
 import type { Session } from "next-auth";
 import { codeDocumentHandler } from "@/artifacts/code/server";
+import { htmlDocumentHandler } from "@/artifacts/html/server";
+import { imageDocumentHandler } from "@/artifacts/image/document-handler";
 import { sheetDocumentHandler } from "@/artifacts/sheet/server";
 import { textDocumentHandler } from "@/artifacts/text/server";
 import type { ArtifactKind } from "@/components/chat/artifact";
@@ -23,6 +25,8 @@ export type CreateDocumentCallbackProps = {
   session: Session;
   modelId: string;
   abortSignal?: AbortSignal;
+  /** Optional request details (used by `html`: sections, style, language). */
+  brief?: string;
 };
 
 export type UpdateDocumentCallbackProps = {
@@ -55,6 +59,7 @@ export function createDocumentHandler<T extends ArtifactKind>(config: {
         session: args.session,
         modelId: args.modelId,
         abortSignal: args.abortSignal,
+        brief: args.brief,
       });
 
       args.abortSignal?.throwIfAborted();
@@ -100,6 +105,9 @@ export const documentHandlersByArtifactKind: DocumentHandler[] = [
   textDocumentHandler,
   codeDocumentHandler,
   sheetDocumentHandler,
+  htmlDocumentHandler,
+  imageDocumentHandler,
 ];
 
-export const artifactKinds = ["text", "code", "sheet"] as const;
+/** Kinds the model may create with createDocument (images come from media tools). */
+export const artifactKinds = ["text", "code", "sheet", "html"] as const;

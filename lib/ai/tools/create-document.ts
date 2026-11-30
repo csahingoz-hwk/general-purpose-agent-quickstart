@@ -21,16 +21,23 @@ export const createDocument = ({
 }: CreateDocumentProps) =>
   tool({
     description:
-      "Create an artifact. You MUST specify kind: use 'code' for any programming/algorithm request (creates a script), 'text' for essays/writing (creates a document), 'sheet' for spreadsheets/data.",
+      "Create an artifact. You MUST specify kind: 'code' for any programming/algorithm request (creates a script), 'text' for essays/writing (creates a document), 'sheet' for spreadsheets/data, 'html' for any web page, landing page, website or single-file HTML page (the full page is generated and streamed inside this tool and previewed in a sandbox with download).",
     inputSchema: z.object({
       title: z.string().describe("The title of the artifact"),
       kind: z
         .enum(artifactKinds)
         .describe(
-          "REQUIRED. 'code' for programming/algorithms, 'text' for essays/writing, 'sheet' for spreadsheets"
+          "REQUIRED. 'code' for programming/algorithms, 'text' for essays/writing, 'sheet' for spreadsheets, 'html' for web pages / landing pages / single-file HTML"
+        ),
+      instructions: z
+        .string()
+        .max(4000)
+        .optional()
+        .describe(
+          "For 'html': what the page must contain (sections, interactions, style, length) and its language. Do not write the HTML here."
         ),
     }),
-    execute: async ({ title, kind }, { abortSignal }) => {
+    execute: async ({ title, kind, instructions }, { abortSignal }) => {
       const id = generateUUID();
 
       dataStream.write({
@@ -73,6 +80,7 @@ export const createDocument = ({
         session,
         modelId,
         abortSignal,
+        brief: instructions,
       });
 
       dataStream.write({ type: "data-finish", data: null, transient: true });
@@ -84,7 +92,9 @@ export const createDocument = ({
         content:
           kind === "code"
             ? "A script was created and is now visible to the user."
-            : "A document was created and is now visible to the user.",
+            : kind === "html"
+              ? "The HTML page was created and is now open in a sandboxed preview with Code, Full screen, Download and Copy. Do not repeat the HTML."
+              : "A document was created and is now visible to the user.",
       };
     },
   });

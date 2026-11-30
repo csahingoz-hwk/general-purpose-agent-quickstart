@@ -16,6 +16,7 @@ import { cn, fetcher } from "@/lib/utils";
 import type { ArtifactKind, UIArtifact } from "./artifact";
 import { CodeEditor } from "./code-editor";
 import { InlineDocumentSkeleton } from "./document-skeleton";
+import { HtmlSandboxFrame } from "./html-sandbox-frame";
 import {
   CodeIcon,
   FileIcon,
@@ -228,7 +229,7 @@ const PureDocumentHeader = ({
           </div>
         ) : kind === "image" ? (
           <ImageIcon size={14} />
-        ) : kind === "code" ? (
+        ) : kind === "code" || kind === "html" ? (
           <CodeIcon size={14} />
         ) : (
           <FileIcon size={14} />
@@ -258,7 +259,7 @@ const DocumentContent = ({ document }: { document: Document }) => {
     "h-[257px] overflow-hidden rounded-b-2xl border border-t-0 border-border/50 dark:bg-muted",
     {
       "p-4 sm:px-10 sm:py-10": document.kind === "text",
-      "p-0": document.kind === "code",
+      "p-0": document.kind === "code" || document.kind === "html",
     }
   );
 
@@ -289,6 +290,12 @@ const DocumentContent = ({ document }: { document: Document }) => {
             <SpreadsheetEditor {...commonProps} />
           </div>
         </div>
+      ) : document.kind === "html" ? (
+        <HtmlSandboxFrame
+          html={document.content ?? ""}
+          interactive={false}
+          title={document.title}
+        />
       ) : document.kind === "image" ? (
         <ImageEditor
           content={document.content ?? ""}

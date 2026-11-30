@@ -132,6 +132,27 @@ const EXCALIDRAW_DIAGRAM_NOUN_PATTERN =
 const INFOGRAPHIC_NOUN_PATTERN =
   /\b(infographic\w*|info-graphic\w*)\b|(?<![\p{L}])(?:infografik\p{L}*|bilgi\s+grafi[ğg]\p{L}*)(?![\p{L}])/iu;
 
+const HTML_PAGE_NOUN_PATTERN =
+  /\b(landing\s+page|web\s*page|website|web\s*site|home\s*page|html\s+page|one[- ]page\s+site|single[- ]file\s+(?:html\s+)?(?:landing\s+)?page)\b|(?<![\p{L}])(?:açılış\s+sayfa\p{L}*|web\s+sayfa\p{L}*|internet\s+sitesi\p{L}*|web\s+sitesi\p{L}*|html\s+sayfa\p{L}*|ana\s+sayfa\p{L}*)(?![\p{L}])/iu;
+
+const HTML_DATA_DASHBOARD_PATTERN =
+  /\b(dashboard\w*|echarts|charts?|graphs?|kpis?)\b|(?<![\p{L}])(?:gösterge\s+paneli\p{L}*|veri\s+paneli\p{L}*|grafik\p{L}*|dashboard\p{L}*)(?![\p{L}])/iu;
+
+/**
+ * "Make me a landing page / web page as HTML": a real `html` document
+ * (createDocument kind html) that streams into the artifact panel and gets
+ * versions. Data dashboards with charts stay on buildHtmlPageOrDashboard.
+ */
+export function hasHtmlPageDocumentIntent(phrase: string): boolean {
+  // "Fictional bakery" / "hayali fırın" is a normal page brief, so the
+  // synthetic-demo guard used for inbox demos does not apply here.
+  return (
+    HTML_PAGE_NOUN_PATTERN.test(phrase) &&
+    VISUAL_CREATE_VERB_PATTERN.test(phrase) &&
+    !HTML_DATA_DASHBOARD_PATTERN.test(phrase)
+  );
+}
+
 function hasHtmlDashboardIntent(phrase: string): boolean {
   if (SYNTHETIC_DEMO_PATTERN.test(phrase)) {
     return false;
@@ -775,6 +796,14 @@ export function selectToolsWithRanking(
     }
   }
 
+  if (
+    hasHtmlPageDocumentIntent(phrase) &&
+    !enabled.includes("createDocument")
+  ) {
+    enabled.push("createDocument");
+    intentOnly.push("createDocument");
+  }
+
   if (SCHEDULE_LIST_OR_CANCEL_STEM_PATTERN.test(phrase)) {
     enabled.push("listMySchedules");
     intentOnly.push("listMySchedules");
@@ -870,7 +899,9 @@ export function selectToolsWithRanking(
       enabled.push("createExcalidrawDiagram");
       intentOnly.push("createExcalidrawDiagram");
     }
-    if (hasHtmlDashboardIntent(phrase)) {
+    if (hasHtmlPageDocumentIntent(phrase)) {
+      // Routed to createDocument (html) below.
+    } else if (hasHtmlDashboardIntent(phrase)) {
       enabled.push("buildHtmlPageOrDashboard");
       intentOnly.push("buildHtmlPageOrDashboard");
     }

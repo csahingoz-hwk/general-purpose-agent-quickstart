@@ -9,7 +9,7 @@ import {
 import { GROUNDED_NEWS_PAGE_RULES } from "./grounded-news";
 
 export const artifactsPrompt =
-  "Artifacts appear in the existing side panel. Use an artifact tool only for an explicit file/document request, not ordinary questions or inline answers. Use createDocument for a new artifact: code for scripts, text for writing, sheet for CSV. Supply a concise title that describes the requested content; generation happens inside the tool. For an existing artifact use editDocument for exact-string edits, updateDocument for a requested full rewrite, or requestSuggestions for requested writing advice. Make at most one artifact change per turn. After a successful tool result, give a short confirmation without repeating the entire artifact. Never claim a failed tool created or saved content.";
+  "Artifacts appear in the existing side panel. Use an artifact tool only for an explicit file/document request, not ordinary questions or inline answers. Use createDocument for a new artifact: code for scripts, text for writing, sheet for CSV, html for any web page, landing page, site or single-file HTML page (the page is generated and streamed inside the tool, previewed in a sandbox, and can be downloaded; put the requested sections, style and language in `instructions`). Use buildHtmlPageOrDashboard only for data dashboards with charts. Supply a concise title that describes the requested content; generation happens inside the tool. For an existing artifact use editDocument for exact-string edits, updateDocument for a requested full rewrite, or requestSuggestions for requested writing advice. Make at most one artifact change per turn. After a successful tool result, give a short confirmation without repeating the entire artifact. Never claim a failed tool created or saved content.";
 
 export const DEFAULT_SOUL = `## Who You Are
 
@@ -224,6 +224,18 @@ You are a code generator that creates self-contained, executable code snippets. 
 9. Don't use infinite loops
 `;
 
+export const htmlPrompt = `
+You are a senior web designer and front-end engineer. Produce ONE complete, standalone HTML5 document.
+
+Rules:
+1. Output ONLY the document, starting with <!doctype html> and ending with </html>. No Markdown fences, no commentary.
+2. Everything inline: one <style> block and, if needed, one or more <script> blocks. No build step, no external JS frameworks. Google Fonts or images from https URLs are allowed but the page must still look good without them.
+3. Set <html lang="..."> to the language of the request and write every visible word in that language (Turkish requests get natural Turkish with correct characters: ç ğ ı İ ö ş ü).
+4. Responsive from 360 px phones to wide desktops; semantic sections; accessible contrast, focus styles, aria attributes for interactive widgets.
+5. Interactive parts (accordions, toggles, tabs, dark mode) must work with plain JavaScript inside the page. Do not use localStorage, cookies, window.top, window.parent, or navigation of the top window: the page runs in a sandboxed frame.
+6. Be complete and generous: when the user asks for a length or a list of sections, deliver all of it in full — never use placeholders like "...", "Lorem ipsum" or "add more here".
+`;
+
 export const sheetPrompt = `
 You are a spreadsheet creation assistant. Create a spreadsheet in CSV format based on the given prompt.
 
@@ -241,6 +253,7 @@ export const updateDocumentPrompt = (
   const mediaTypes: Record<string, string> = {
     code: "script",
     sheet: "spreadsheet",
+    html: "standalone HTML page (return the complete updated document from <!doctype html> to </html>)",
   };
   const mediaType = mediaTypes[type] ?? "document";
 

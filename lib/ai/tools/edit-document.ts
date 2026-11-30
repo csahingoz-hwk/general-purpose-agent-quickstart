@@ -1,6 +1,7 @@
 import { tool, type UIMessageStreamWriter } from "ai";
 import type { Session } from "next-auth";
 import { z } from "zod";
+import { sanitizeSandboxedHtmlDocument } from "@/lib/artifacts/html";
 import { getDocumentById, saveDocument } from "@/lib/db/queries";
 import type { ChatMessage } from "@/lib/types";
 
@@ -47,9 +48,14 @@ export const editDocument = ({ session, dataStream }: EditDocumentProps) =>
         return { error: "old_string not found in document" };
       }
 
-      const updated = replace_all
+      const replaced = replace_all
         ? document.content.replaceAll(old_string, new_string)
         : document.content.replace(old_string, new_string);
+      // HTML pages keep the same top-navigation scrub as freshly generated ones.
+      const updated =
+        document.kind === "html"
+          ? sanitizeSandboxedHtmlDocument(replaced)
+          : replaced;
 
       await saveDocument({
         id: document.id,
@@ -68,6 +74,12 @@ export const editDocument = ({ session, dataStream }: EditDocumentProps) =>
       if (document.kind === "code") {
         dataStream.write({
           type: "data-codeDelta",
+          data: updated,
+          transient: true,
+        });
+      } else if (document.kind === "html") {
+        dataStream.write({
+          type: "data-htmlDelta",
           data: updated,
           transient: true,
         });

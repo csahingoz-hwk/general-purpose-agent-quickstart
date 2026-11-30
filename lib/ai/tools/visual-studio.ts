@@ -7,6 +7,7 @@ import {
 } from "@/lib/ai/grounded-news";
 import { vertexEnabled } from "@/lib/ai/routing/catalog";
 import type { UsageLedger } from "@/lib/ai/routing/ledger";
+import { sanitizeSandboxedHtmlDocument } from "@/lib/artifacts/html";
 import {
   cloudReadWorkspaceFile,
   cloudRunExec,
@@ -36,19 +37,9 @@ function escapeHtml(raw: string): string {
     .replaceAll("'", "&#39;");
 }
 
-/**
- * Strips any script patterns attempting top-frame navigation (`window.top.location`,
- * `parent.location`, `<base target="_top">`) so generated HTML pages stay strictly
- * inside their opaque sandboxed iframe.
- */
-export function sanitizeSandboxedHtmlDocument(html: string): string {
-  return html
-    .replace(/<base\b[^>]*target\s*=\s*["']?_top["']?[^>]*>/gi, "")
-    .replace(
-      /\b(?:window\.top|top|parent)\s*\.\s*location(?:\s*\.\s*(?:href|assign|replace))?\b/gi,
-      "/* sandbox-blocked-top-nav */ void 0"
-    );
-}
+// Moved to lib/artifacts/html.ts so the html artifact can use it without the
+// Cloud Computer / media dependencies of this module.
+export { sanitizeSandboxedHtmlDocument } from "@/lib/artifacts/html";
 
 export type DashboardKpiInput = {
   label: string;
@@ -471,6 +462,15 @@ export function createVisualStudioTools(opts: {
   signingSecret?: string;
   fetchImpl?: typeof fetch;
   groundedNewsFetcher?: typeof fetchGroundedNewsBriefing;
+  /**
+   * Saves the composed page as an `html` document (versions, artifact panel).
+   * A failure here never fails the tool: the preview card still works.
+   */
+  saveHtmlDocument?: (doc: {
+    id: string;
+    title: string;
+    content: string;
+  }) => Promise<void>;
 }) {
   const fileStore = opts.fileStore ?? getDefaultPrivateFileStore();
   const lifecycle = resolveCloudLifecycleStore(opts.lifecycleStore);
@@ -674,9 +674,25 @@ export function createVisualStudioTools(opts: {
         /* falls back to owner-authenticated /api/cloud-computer/files only when VM write succeeded */
       }
 
+      let documentId: string | undefined;
+      if (opts.saveHtmlDocument) {
+        const id = crypto.randomUUID();
+        try {
+          await opts.saveHtmlDocument({
+            id,
+            title: input.title,
+            content: html,
+          });
+          documentId = id;
+        } catch {
+          documentId = undefined;
+        }
+      }
+
       return {
         status: "ok" as const,
         kind: "html_dashboard" as const,
+        ...(documentId ? { documentId } : {}),
         title: input.title,
         ...(savedToCloudWorkspace ? { path: workspacePath } : {}),
         savedToCloudWorkspace,

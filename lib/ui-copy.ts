@@ -440,6 +440,15 @@ const en = {
   replyErrorPartialNone: "No partial answer was kept.",
   replyErrorRefLabel: "Ref",
   continueResponse: "Continue",
+  htmlViewPreview: "Preview",
+  htmlViewCode: "Code",
+  htmlFullScreen: "Full screen",
+  htmlExitFullScreen: "Close full screen",
+  htmlDownload: "Download",
+  htmlCopy: "Copy",
+  htmlCopied: "Copied",
+  htmlGenerating: "Writing the page…",
+  htmlFrameTitle: "Page preview",
 } as const;
 
 type Widen<T> = T extends string
@@ -881,6 +890,15 @@ const tr: UiCopy = {
   replyErrorPartialNone: "Kısmi yanıt korunmadı.",
   replyErrorRefLabel: "Referans",
   continueResponse: "Devam et",
+  htmlViewPreview: "Önizleme",
+  htmlViewCode: "Kod",
+  htmlFullScreen: "Tam ekran",
+  htmlExitFullScreen: "Tam ekrandan çık",
+  htmlDownload: "İndir",
+  htmlCopy: "Kopyala",
+  htmlCopied: "Kopyalandı",
+  htmlGenerating: "Sayfa yazılıyor…",
+  htmlFrameTitle: "Sayfa önizlemesi",
 };
 
 export const uiCopy: { readonly en: UiCopy; readonly tr: UiCopy } = {
