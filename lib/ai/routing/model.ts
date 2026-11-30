@@ -357,8 +357,9 @@ export function createRoutedModel(
         prompt: params.prompt,
         tools: params.tools,
         responseFormat: params.responseFormat,
-      }) > 272_000
+      }) > premiumModels[model].contextWindow
     ) {
+      // Only the model's declared context window applies (D8: no hidden caps).
       throw new ModelFailure("context");
     }
     const allowWebSearchOnModel = isSubscriptionBackedZeroCashModel(model)

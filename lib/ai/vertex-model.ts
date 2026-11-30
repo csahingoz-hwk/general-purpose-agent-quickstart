@@ -15,10 +15,17 @@ import {
 } from "./public-web-search";
 import {
   HYDROGEN,
+  premiumModels,
   type VertexModelId,
   WEB_SEARCH_TOOL_ID,
 } from "./routing/catalog";
 import { ModelFailure, safeErrorDiagnostic } from "./routing/policy";
+import {
+  fetchWithStreamTimers,
+  resolveFirstByteTimeoutMs,
+  resolveIdleTimeoutMs,
+  StreamTimeoutError,
+} from "./stream-timers";
 import { getVertexProjectId, getVertexWifAccessToken } from "./vertex-auth";
 
 type VertexPart = {
@@ -570,7 +577,12 @@ export function buildVertexRequestBody(
   );
 
   const generationConfig: Record<string, unknown> = {
-    maxOutputTokens: Math.min(32_768, visibleBudget + thinkingHeadroom),
+    // Thinking tokens count against maxOutputTokens on Vertex; clamp the sum
+    // to the model's single-segment ceiling (see catalog `outputLimit`).
+    maxOutputTokens: Math.min(
+      premiumModels[modelId].outputLimit,
+      visibleBudget + thinkingHeadroom
+    ),
     ...(hasUnsignedFunctionCall
       ? {}
       : {
@@ -674,7 +686,10 @@ export function createVertexGeminiAdapter(
     getAccessToken?: () => Promise<string>;
     projectId?: string;
     location?: string;
+    /** First-byte timeout override (ms). */
     timeoutMs?: number;
+    /** Idle-between-chunks timeout override (ms). */
+    idleTimeoutMs?: number;
     fallbackSearch?: (query: string) => Promise<PublicWebSearchHit[]>;
     allowHydrogenSearchFallback?: boolean;
   }
@@ -682,15 +697,15 @@ export function createVertexGeminiAdapter(
   const fetcher = deps?.fetcher ?? fetch;
   const resolveToken =
     deps?.getAccessToken ?? (() => getVertexWifAccessToken(fetcher));
-  const defaultTimeoutMs = modelId === "gemini-4-neon" ? 55_000 : 35_000;
-  const upstreamTimeoutMs = Math.max(
-    250,
-    deps?.timeoutMs ??
-      Number.parseInt(
-        process.env.VERTEX_UPSTREAM_TIMEOUT_MS ?? String(defaultTimeoutMs),
-        10
-      )
+  // Time to first byte (VERTEX_UPSTREAM_TIMEOUT_MS) + idle gap between chunks
+  // (VERTEX_IDLE_TIMEOUT_MS). No total-time cap: a reply that keeps streaming
+  // is never cut; the turn deadline in the chat route bounds the whole turn.
+  const defaultFirstByteMs = modelId === "gemini-4-neon" ? 55_000 : 35_000;
+  const firstByteMs = resolveFirstByteTimeoutMs(
+    defaultFirstByteMs,
+    deps?.timeoutMs
   );
+  const idleMs = resolveIdleTimeoutMs(deps?.idleTimeoutMs);
   const canUsePublicSearchFallback =
     !deps?.fetcher || Boolean(deps?.fallbackSearch);
   const canUseHydrogenSearchFallback =
@@ -716,11 +731,16 @@ export function createVertexGeminiAdapter(
     }).catch(() => []);
   }
 
-  function withUpstreamTimeout(callerSignal?: AbortSignal): AbortSignal {
-    const timerSignal = AbortSignal.timeout(upstreamTimeoutMs);
-    return callerSignal
-      ? AbortSignal.any([callerSignal, timerSignal])
-      : timerSignal;
+  function timedFetch(
+    url: string,
+    init: RequestInit,
+    callerSignal?: AbortSignal
+  ): Promise<Response> {
+    return fetchWithStreamTimers(fetcher, url, init, {
+      firstByteMs,
+      idleMs,
+      callerSignal,
+    });
   }
 
   function normalizeUpstreamError(
@@ -728,6 +748,9 @@ export function createVertexGeminiAdapter(
     callerSignal?: AbortSignal
   ): never {
     if (callerSignal?.aborted) {
+      throw err;
+    }
+    if (err instanceof StreamTimeoutError) {
       throw err;
     }
     const name =
@@ -783,15 +806,18 @@ export function createVertexGeminiAdapter(
       );
       const body = buildVertexRequestBody(modelId, params);
 
-      const res = await fetcher(endpointFor(projectId, false), {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "Content-Type": "application/json",
+      const res = await timedFetch(
+        endpointFor(projectId, false),
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(body),
         },
-        body: JSON.stringify(body),
-        signal: withUpstreamTimeout(params.abortSignal),
-      }).catch((err) => normalizeUpstreamError(err, params.abortSignal));
+        params.abortSignal
+      ).catch((err) => normalizeUpstreamError(err, params.abortSignal));
 
       if (!res.ok) {
         const safeCode = await extractSafeVertexErrorCode(res);
@@ -910,15 +936,18 @@ export function createVertexGeminiAdapter(
       );
       const body = buildVertexRequestBody(modelId, params);
 
-      const res = await fetcher(endpointFor(projectId, true), {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "Content-Type": "application/json",
+      const res = await timedFetch(
+        endpointFor(projectId, true),
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(body),
         },
-        body: JSON.stringify(body),
-        signal: withUpstreamTimeout(params.abortSignal),
-      }).catch((err) => normalizeUpstreamError(err, params.abortSignal));
+        params.abortSignal
+      ).catch((err) => normalizeUpstreamError(err, params.abortSignal));
 
       if (!res.ok || !res.body) {
         const safeCode = res.ok
@@ -1202,7 +1231,7 @@ export function createVertexGeminiAdapter(
                     ],
                     tools: nonSearchTools,
                   });
-                  const followRes = await fetcher(
+                  const followRes = await timedFetch(
                     endpointFor(projectId, true),
                     {
                       method: "POST",
@@ -1211,8 +1240,8 @@ export function createVertexGeminiAdapter(
                         "Content-Type": "application/json",
                       },
                       body: JSON.stringify(followBody),
-                      signal: withUpstreamTimeout(params.abortSignal),
-                    }
+                    },
+                    params.abortSignal
                   );
                   if (!followRes.ok || !followRes.body) {
                     return false;
@@ -1337,7 +1366,7 @@ export function createVertexGeminiAdapter(
                       },
                     ],
                   });
-                  const subRes = await fetcher(
+                  const subRes = await timedFetch(
                     endpointFor(projectId, true, targetModel),
                     {
                       method: "POST",
@@ -1346,8 +1375,8 @@ export function createVertexGeminiAdapter(
                         "Content-Type": "application/json",
                       },
                       body: JSON.stringify(subBody),
-                      signal: withUpstreamTimeout(params.abortSignal),
-                    }
+                    },
+                    params.abortSignal
                   ).catch((err) =>
                     normalizeUpstreamError(err, params.abortSignal)
                   );

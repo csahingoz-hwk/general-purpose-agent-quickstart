@@ -825,7 +825,16 @@ test("Browser Audit E & F: Neon MEDIUM allocates 8192 thinking headroom (16384 t
   await writer.write({ type: "error", errorText: "model_spend" } as any);
   await writer.close();
   await readerPromise;
-  assert.equal(collected.length, 1);
+  // One named error: a `data-reply-error` part followed by one `error` chunk.
+  assert.equal(
+    collected.filter((c) => (c as { type: string }).type === "error").length,
+    1
+  );
+  assert.equal(
+    collected.filter((c) => (c as { type: string }).type === "data-reply-error")
+      .length,
+    1
+  );
 });
 
 test("Browser Audit G, H, I, J: shared Google connection helper, Turkish SOV remember extraction, account menu email/signout, and consistent per-message model badge", () => {

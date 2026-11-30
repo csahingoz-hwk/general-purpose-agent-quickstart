@@ -29,7 +29,11 @@ import {
   followUpBudget,
   GROQ_TOOL_TURN_BUDGET,
 } from "@/lib/ai/context/budget";
-import { safeModelError } from "@/lib/ai/context/errors";
+import {
+  parseReplyErrorRef,
+  type ReplyErrorInfo,
+  safeModelError,
+} from "@/lib/ai/context/errors";
 import {
   needsArtifactInstructions,
   selectToolsWithRanking,
@@ -45,6 +49,7 @@ import {
   prepareRetry,
   replyForStorage,
   safeUIStream,
+  turnDeadlineError,
 } from "@/lib/ai/conversation-state";
 import { resolveTurnModelAndEffort } from "@/lib/ai/escalation";
 import { isNewsPageOrBriefingTarget } from "@/lib/ai/grounded-news";
@@ -77,6 +82,7 @@ import {
   type InferenceSession,
   inferenceSession,
 } from "@/lib/ai/routing/session";
+import { turnDeadlineMs } from "@/lib/ai/stream-timers";
 import { askUserQuestion } from "@/lib/ai/tools/ask-question";
 import { createCalendarAndGithubTools } from "@/lib/ai/tools/calendar-github-connectors";
 import { cancelSchedule } from "@/lib/ai/tools/cancel-schedule";
@@ -171,7 +177,10 @@ import {
 } from "@/lib/utils";
 import { type PostRequestBody, postRequestBodySchema } from "./schema";
 
-export const maxDuration = 180;
+// Vercel Hobby ceiling. Must stay a literal: Next.js reads it statically.
+export const maxDuration = 300;
+/** Whole-turn deadline, derived from maxDuration minus time to save the reply. */
+const TURN_DEADLINE_MS = turnDeadlineMs(maxDuration);
 
 // When using Model = Sonnet 4.6 we get a bug: ""
 // Composio generates tool call IDs that can contain characters outside the
@@ -264,6 +273,8 @@ export async function POST(request: Request) {
       selectedVisibilityType,
       timeZone,
       retry,
+      uiLocale,
+      continueReply,
     } = requestBody;
 
     const [, session, availability] = await Promise.all([
@@ -724,7 +735,7 @@ export async function POST(request: Request) {
     const hasPriorAssistantTurn = uiMessages.some(
       (m) => m.role === "assistant"
     );
-    const replySystemPrompt = systemPrompt({
+    const baseReplySystemPrompt = systemPrompt({
       supportsTools,
       soul: effectiveSoul,
       needsOnboarding:
@@ -765,12 +776,22 @@ export async function POST(request: Request) {
         ? `${baseContext}\n\n${formatSkillPromptBlock(activeSkill)}`
         : baseContext,
     });
+    // Continue button: the cut-off reply is the last assistant message in the
+    // history; resume it without repeating what is already on screen.
+    const replySystemPrompt = continueReply
+      ? `${baseReplySystemPrompt}\n\nCONTINUATION: The user pressed Continue because your previous reply was cut off. Resume exactly where your previous assistant message ends, mid-sentence if needed, in the same language and format. Do not repeat, summarise or re-introduce anything already written. No preamble.`
+      : baseReplySystemPrompt;
     // A single text step may use most of the budget; a tool call and a
     // follow-up must share a minute on Groq's limited free account.
-    const requestBudget =
-      premium?.inferenceBudget ??
-      (requestedTools.length > 0 ? GROQ_TOOL_TURN_BUDGET : 7000);
     const replyTokens = premium?.outputLimit ?? DEFAULT_REPLY_TOKENS;
+    // `inferenceBudget` is the input-side compaction target; the reply
+    // allowance (the model's real output ceiling) is added on top so a large
+    // output allowance never squeezes the conversation history.
+    const requestBudget = premium
+      ? premium.inferenceBudget + replyTokens
+      : requestedTools.length > 0
+        ? GROQ_TOOL_TURN_BUDGET
+        : 7000;
     const availablePremium = [
       ...availability.models.map((model) => model.id).filter(isPremiumModel),
       ...(copilotFallbackEnabled() ? [COPILOT_HAIKU] : []),
@@ -785,31 +806,52 @@ export async function POST(request: Request) {
       memoryTurnState: createMemoryTurnState(explicitSavedFact),
     };
 
+    // Whole-turn deadline. Its abort is reported as the named `deadline` error
+    // (partial text kept), not as a silent stop.
+    const turnDeadline = new AbortController();
+    const turnDeadlineTimer = setTimeout(
+      () => turnDeadline.abort(turnDeadlineError()),
+      TURN_DEADLINE_MS
+    );
+    const deadlineReached = () =>
+      turnDeadline.signal.aborted && !request.signal.aborted;
+
     // AI SDK 7 `processUIMessageStream` re-invokes `onError` with a synthetic
     // bare `new Error(chunk.errorText)` when our emitted `{ type: "error" }`
-    // chunk flows through `handleUIMessageStreamFinish`. Track the localized
-    // text already emitted so we preserve the original error cause in logs
-    // instead of emitting a bogus `{ kind: "unavailable", statusCode: null }`.
-    let lastLocalizedStreamError: string | null = null;
+    // chunk flows through `handleUIMessageStreamFinish`. Already named texts
+    // (they carry a reference id) pass through without a second log line.
+    const errorsByText = new Map<string, unknown>();
     const handleUiStreamError = (error: unknown): string => {
       if (
         error instanceof Error &&
         !(error instanceof ModelFailure) &&
-        lastLocalizedStreamError !== null &&
-        error.message === lastLocalizedStreamError
+        parseReplyErrorRef(error.message)
       ) {
-        return lastLocalizedStreamError;
+        return error.message;
       }
+      const source = deadlineReached() ? turnDeadlineError() : error;
+      const safeText = safeModelError(source, finalUserText, {
+        locale: uiLocale,
+      });
       console.error("[chat] ui stream error", {
         ...safeErrorDiagnostic(error),
         kind: failureKind(error),
+        ref: parseReplyErrorRef(safeText),
         ...(error instanceof ModelFailure && error.primaryDiagnostic
           ? { primary: error.primaryDiagnostic }
           : {}),
       });
-      const safeText = safeModelError(error, finalUserText);
-      lastLocalizedStreamError = safeText;
+      errorsByText.set(safeText, source);
       return safeText;
+    };
+    const logNamedError = (info: ReplyErrorInfo) => {
+      console.error("[chat] named reply error", {
+        code: info.code,
+        ref: info.ref,
+        partialKept: info.partialKept,
+        ...(info.toolName ? { toolName: info.toolName } : {}),
+        chatId: id,
+      });
     };
 
     const stream = createUIMessageStream<ChatMessage>({
@@ -1179,10 +1221,7 @@ export async function POST(request: Request) {
                   : {}),
               });
             },
-            abortSignal: AbortSignal.any([
-              request.signal,
-              AbortSignal.timeout(140_000),
-            ]),
+            abortSignal: AbortSignal.any([request.signal, turnDeadline.signal]),
             activeTools,
             prepareStep: ({ messages: stepMessages, stepNumber }) => {
               stepStartedAtMs = Date.now();
@@ -1307,7 +1346,14 @@ export async function POST(request: Request) {
                   },
                 })
               )
-              .pipeThrough(safeUIStream(finalUserText))
+              .pipeThrough(
+                safeUIStream(finalUserText, {
+                  locale: uiLocale,
+                  errorFor: (text) => errorsByText.get(text),
+                  deadlineReached,
+                  onNamedError: logNamedError,
+                })
+              )
           );
 
           if (newChatTitle) {
@@ -1316,6 +1362,7 @@ export async function POST(request: Request) {
         }),
       generateId: () => replacementReplyId ?? generateUUID(),
       onEnd: async ({ responseMessage, outcome, isAborted, isCancelled }) => {
+        clearTimeout(turnDeadlineTimer);
         try {
           await persistUserTurnPromise;
           const reply = replyForStorage(

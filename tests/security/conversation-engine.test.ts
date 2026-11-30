@@ -121,7 +121,7 @@ test("provider errors become brief bilingual messages without private details", 
   }
   assert.match(
     safeModelError(upstream, "Türkçe cevap verir misin?"),
-    /sınırını/
+    /bağlama sığmıyor/
   );
   assert.match(
     safeModelError(

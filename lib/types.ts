@@ -1,6 +1,7 @@
 import type { InferUITool, UIMessage } from "ai";
 import { z } from "zod";
 import type { ArtifactKind } from "@/components/chat/artifact";
+import type { ReplyErrorInfo } from "./ai/context/errors";
 import type { askUserQuestion } from "./ai/tools/ask-question";
 import type { createDocument } from "./ai/tools/create-document";
 import type { demoInbox } from "./ai/tools/demo-inbox";
@@ -45,6 +46,7 @@ export type ChatTools = {
 
 export type CustomUIDataTypes = {
   "reply-status": { status: "complete" | "interrupted"; retryable: boolean };
+  "reply-error": ReplyErrorInfo;
   textDelta: string;
   imageDelta: string;
   sheetDelta: string;

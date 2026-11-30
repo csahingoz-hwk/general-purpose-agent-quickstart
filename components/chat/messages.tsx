@@ -1,12 +1,19 @@
 import type { UseChatHelpers } from "@ai-sdk/react";
-import { ArrowDownIcon, HistoryIcon, RotateCcwIcon } from "lucide-react";
+import {
+  ArrowDownIcon,
+  HistoryIcon,
+  PlayIcon,
+  RotateCcwIcon,
+} from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMessages } from "@/hooks/use-messages";
 import { useUiLocale } from "@/hooks/use-ui-locale";
 import {
+  lastReplyError,
   resolveChatReplyIndicatorState,
   resolveEffectiveChatLocale,
 } from "@/lib/ai/chat-status-indicator";
+import { replyErrorAllowsContinue } from "@/lib/ai/context/errors";
 import { buildEarlierInChatSummary } from "@/lib/ai/context/thread-summary-shared";
 import {
   canRetryReply,
@@ -112,6 +119,10 @@ function PureMessages({
         lastMessage?.role === "assistant" &&
         !hasBlockingTool));
   const replyStatus = indicator.replyStatus;
+  // Continue resumes a cut-off reply (truncated / deadline / idle timeout)
+  // from the kept partial text instead of starting over.
+  const showContinue =
+    showRetry && replyErrorAllowsContinue(lastReplyError(lastMessage));
 
   const prevChatIdRef = useRef(chatId);
   useEffect(() => {
@@ -270,7 +281,7 @@ function PureMessages({
           )}
 
           {showRetry && (
-            <div className="flex justify-start pl-10">
+            <div className="flex flex-wrap justify-start gap-2 pl-10">
               <button
                 className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-border bg-card px-4 font-medium text-sm transition-colors hover:bg-muted motion-reduce:transition-none"
                 data-testid="retry-response"
@@ -280,6 +291,27 @@ function PureMessages({
                 <RotateCcwIcon className="size-4" />
                 {localCopy.retryResponse}
               </button>
+              {showContinue && (
+                <button
+                  className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-border bg-card px-4 font-medium text-sm transition-colors hover:bg-muted motion-reduce:transition-none"
+                  data-testid="continue-response"
+                  onClick={() =>
+                    sendMessage(
+                      {
+                        role: "user",
+                        parts: [
+                          { type: "text", text: localCopy.continueResponse },
+                        ],
+                      },
+                      { body: { continueReply: true } }
+                    )
+                  }
+                  type="button"
+                >
+                  <PlayIcon className="size-4" />
+                  {localCopy.continueResponse}
+                </button>
+              )}
             </div>
           )}
 

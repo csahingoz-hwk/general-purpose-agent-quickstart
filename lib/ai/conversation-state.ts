@@ -1,6 +1,15 @@
 import type { InferUIMessageChunk } from "ai";
 import type { ChatMessage } from "../types";
-import { safeModelError } from "./context/errors";
+import type { UiLocale } from "../ui-copy";
+import {
+  classifyReplyError,
+  describeReplyError,
+  formatReplyError,
+  newReplyErrorRef,
+  parseReplyErrorRef,
+  type ReplyErrorInfo,
+  resolveErrorLocale,
+} from "./context/errors";
 
 export function interruptedReply(message: ChatMessage | undefined) {
   return message?.parts.find((part) => part.type === "data-reply-status")?.data;
@@ -275,12 +284,65 @@ export function markMidFlightToolsInterrupted(savedMessages: ChatMessage[]): {
   return { messages, interruptedMessages };
 }
 
-/** Sanitize tool failures too, emit at most one fatal `error` chunk per turn, and emit a terminal `data-turn-status` (`done`) so the client clears `"Replying…"` immediately on finish or error. */
-export function safeUIStream(userText: string) {
+export type SafeUIStreamOptions = {
+  /** UI locale sent by the client; wins over the message language (D15). */
+  locale?: UiLocale | null;
+  /** Original error object for a stream error text (keeps codes like `vertex_timeout_idle`). */
+  errorFor?: (errorText: string) => unknown;
+  /** True when the turn deadline (not the user) aborted the stream. */
+  deadlineReached?: () => boolean;
+  /** Called once per named error so the server can log `{ code, ref }`. */
+  onNamedError?: (info: ReplyErrorInfo) => void;
+};
+
+/**
+ * Sanitize tool failures too, emit at most one fatal `error` chunk per turn, and
+ * emit a terminal `data-turn-status` (`done`) so the client clears `"Replying…"`
+ * immediately on finish or error.
+ *
+ * Phase 1: every fatal error becomes a named error. A `data-reply-error` part
+ * (code, reference id, whether partial text was kept) is written before the
+ * `error` chunk, so it is persisted with the message and drives Retry/Continue.
+ * A deadline abort and an empty or length-truncated finish also become named
+ * errors instead of a silent stop.
+ */
+export function safeUIStream(userText: string, opts: SafeUIStreamOptions = {}) {
   let fatalErrorEmitted = false;
   let sawTurnStatus = false;
   let latestModel = "";
   let doneEmitted = false;
+  let sawText = false;
+  let sawOtherContent = false;
+  const toolNames = new Map<string, string>();
+  const locale = resolveErrorLocale(opts.locale, userText);
+
+  const emitNamed = (
+    controller: TransformStreamDefaultController<
+      InferUIMessageChunk<ChatMessage>
+    >,
+    source: unknown,
+    existingRef?: string | null
+  ) => {
+    fatalErrorEmitted = true;
+    const info = describeReplyError(source, {
+      partialKept: sawText,
+      ref: existingRef ?? undefined,
+    });
+    opts.onNamedError?.(info);
+    controller.enqueue({ type: "data-reply-error", data: info });
+    controller.enqueue({
+      type: "error",
+      errorText: formatReplyError(info, locale),
+    });
+    if (sawTurnStatus && !doneEmitted) {
+      doneEmitted = true;
+      controller.enqueue({
+        type: "data-turn-status",
+        data: { phase: "done", model: latestModel },
+      });
+    }
+  };
+
   return new TransformStream<
     InferUIMessageChunk<ChatMessage>,
     InferUIMessageChunk<ChatMessage>
@@ -305,29 +367,76 @@ export function safeUIStream(userText: string) {
           doneEmitted = true;
         }
       }
+      if (chunk.type === "text-delta" && chunk.delta.trim()) {
+        sawText = true;
+      } else if (
+        chunk.type.startsWith("tool-") ||
+        chunk.type === "source-url" ||
+        chunk.type === "source-document" ||
+        chunk.type === "file" ||
+        (chunk.type.startsWith("data-") &&
+          chunk.type !== "data-turn-status" &&
+          chunk.type !== "data-model-used")
+      ) {
+        sawOtherContent = true;
+      }
+      if (
+        (chunk.type === "tool-input-start" ||
+          chunk.type === "tool-input-available") &&
+        typeof chunk.toolName === "string"
+      ) {
+        toolNames.set(chunk.toolCallId, chunk.toolName);
+      }
       if (chunk.type === "error") {
         if (fatalErrorEmitted) {
           return;
         }
-        fatalErrorEmitted = true;
-        controller.enqueue({
-          ...chunk,
-          errorText: safeModelError(chunk.errorText, userText),
-        });
-        if (sawTurnStatus && !doneEmitted) {
-          doneEmitted = true;
-          controller.enqueue({
-            type: "data-turn-status",
-            data: { phase: "done", model: latestModel },
-          });
+        const source = opts.deadlineReached?.()
+          ? turnDeadlineError()
+          : (opts.errorFor?.(chunk.errorText) ?? chunk.errorText);
+        emitNamed(controller, source, parseReplyErrorRef(chunk.errorText));
+        return;
+      }
+      if (chunk.type === "abort" && opts.deadlineReached?.()) {
+        if (!fatalErrorEmitted) {
+          emitNamed(controller, turnDeadlineError());
         }
         return;
       }
-      controller.enqueue(
-        chunk.type === "tool-output-error"
-          ? { ...chunk, errorText: safeModelError(chunk.errorText, userText) }
-          : chunk
-      );
+      if (chunk.type === "finish" && !fatalErrorEmitted) {
+        if (chunk.finishReason === "length") {
+          emitNamed(controller, new Error("reply_truncated"));
+        } else if (
+          chunk.finishReason === "stop" &&
+          !sawText &&
+          !sawOtherContent
+        ) {
+          emitNamed(controller, new Error("empty_reply"));
+        }
+        controller.enqueue(chunk);
+        return;
+      }
+      if (chunk.type === "tool-output-error") {
+        const classified = classifyReplyError(chunk.errorText);
+        const toolName = toolNames.get(chunk.toolCallId);
+        const info: ReplyErrorInfo = {
+          code:
+            classified.code === "unknown" ||
+            classified.code === "provider_unavailable"
+              ? "tool_failed"
+              : classified.code,
+          ref: parseReplyErrorRef(chunk.errorText) ?? newReplyErrorRef(),
+          partialKept: sawText,
+          ...(toolName ? { toolName } : {}),
+        };
+        opts.onNamedError?.(info);
+        controller.enqueue({
+          ...chunk,
+          errorText: formatReplyError(info, locale),
+        });
+        return;
+      }
+      controller.enqueue(chunk);
     },
     flush(controller) {
       if (sawTurnStatus && !doneEmitted) {
@@ -338,6 +447,14 @@ export function safeUIStream(userText: string) {
         });
       }
     },
+  });
+}
+
+/** Marker error for an abort caused by the route's turn deadline. */
+export function turnDeadlineError(): Error {
+  return Object.assign(new Error("turn_deadline"), {
+    name: "TurnDeadlineError",
+    code: "turn_deadline",
   });
 }
 

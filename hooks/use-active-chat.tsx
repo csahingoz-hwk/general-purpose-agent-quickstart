@@ -23,6 +23,7 @@ import { getChatHistoryPaginationKey } from "@/components/chat/sidebar-history";
 import { toast } from "@/components/chat/toast";
 import type { VisibilityType } from "@/components/chat/visibility-selector";
 import { useAutoResume } from "@/hooks/use-auto-resume";
+import { useUiLocale } from "@/hooks/use-ui-locale";
 import { expirePendingApprovalsOnNewUserTurn } from "@/lib/ai/conversation-state";
 import { DEFAULT_CHAT_MODEL } from "@/lib/ai/models";
 import type { Vote } from "@/lib/db/schema";
@@ -81,6 +82,13 @@ export function ActiveChatProvider({ children }: { children: ReactNode }) {
   prevPathnameRef.current = pathname;
 
   const chatId = chatIdFromUrl ?? newChatIdRef.current;
+
+  // Error copy follows the UI language first (D15); sent with every turn.
+  const { locale: uiLocale } = useUiLocale();
+  const uiLocaleRef = useRef(uiLocale);
+  useEffect(() => {
+    uiLocaleRef.current = uiLocale;
+  }, [uiLocale]);
 
   const [currentModelId, setCurrentModelId] = useState(DEFAULT_CHAT_MODEL);
   const currentModelIdRef = useRef(currentModelId);
@@ -189,6 +197,7 @@ export function ActiveChatProvider({ children }: { children: ReactNode }) {
             selectedChatModel: currentModelIdRef.current,
             selectedVisibilityType: visibility,
             timeZone: browserTimeZone(),
+            uiLocale: uiLocaleRef.current,
             ...(activeBotSlug ? { selectedBotSlug: activeBotSlug } : {}),
             ...request.body,
           },

@@ -14,6 +14,18 @@ import { isVertexWifConfigured } from "../vertex-auth";
  * - `gpt-6.1-terra` and `gpt-6-luna` remain in the catalog for legacy cost/test
  *   verification only; never active in default or fallback routes.
  */
+/**
+ * Output ceilings for the Vertex Gemini 4 models (verified 30 Nov 2026):
+ * - Google Cloud model cards (docs.cloud.google.com/gemini-enterprise-agent-platform/
+ *   models/gemini/4-neon and .../4-hydrogen): one foreground generation segment
+ *   (streaming or not) produces at most 65,536 output tokens, thinking included.
+ *   The 1,048,576 figure on the card is the unified input+output ceiling reached
+ *   only through long-decode continuation, which this adapter does not use.
+ * - Live probe (`scripts/acceptance/probe-output-limits.ts`): Vertex rejects
+ *   maxOutputTokens above 1,048,576 with HTTP 400 and accepts 65,537+.
+ */
+export const GEMINI_4_SEGMENT_OUTPUT_LIMIT = 65_536;
+
 export const premiumModels = {
   "gemini-4-hydrogen": {
     input: 0,
@@ -22,7 +34,7 @@ export const premiumModels = {
     output: 0,
     contextWindow: 1_000_000,
     inferenceBudget: 65_536,
-    outputLimit: 8192,
+    outputLimit: GEMINI_4_SEGMENT_OUTPUT_LIMIT,
   },
   "gemini-4-neon": {
     input: 0,
@@ -31,7 +43,7 @@ export const premiumModels = {
     output: 0,
     contextWindow: 1_000_000,
     inferenceBudget: 65_536,
-    outputLimit: 8192,
+    outputLimit: GEMINI_4_SEGMENT_OUTPUT_LIMIT,
   },
   "claude-haiku-5.5": {
     input: 0,

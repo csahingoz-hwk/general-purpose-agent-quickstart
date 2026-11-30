@@ -409,6 +409,37 @@ const en = {
   liveVoiceTalkPrompt: "Talk naturally. You can interrupt anytime.",
   liveVoiceConnectCardHint: "Tap to connect account in chat",
   liveVoiceApprovalCardHint: "Tap to review approval card in chat",
+  // Named reply errors (Phase 1). `{tool}` is replaced with the tool's name.
+  replyErrorTimeoutFirstByte:
+    "The model didn't start replying in time, so this reply was stopped.",
+  replyErrorTimeoutIdle:
+    "The model stopped sending text in the middle of this reply.",
+  replyErrorDeadline:
+    "This reply reached the server's time limit for one turn.",
+  replyErrorProviderUnavailable:
+    "The model provider (Google Vertex AI) is unavailable right now.",
+  replyErrorToolFailed:
+    "The tool \u201c{tool}\u201d failed, so this reply couldn't finish.",
+  replyErrorTruncated: "This reply reached the model's maximum output length.",
+  replyErrorEmptyReply: "The model returned an empty reply.",
+  replyErrorBridgeOffline:
+    "The Mac mini bridge is offline, so this reply couldn't finish.",
+  replyErrorUnknown:
+    "Couldn't finish this reply right now. Your message is saved — tap Retry response below to try again.",
+  replyErrorWorkBoundary:
+    "Blocked: Korn Ferry or employer confidential material cannot be sent to personal Google AI models.",
+  replyErrorBilling:
+    "Upstream provider credit limit reached. Your conversation is saved; you can continue here when capacity is available.",
+  replyErrorAuth:
+    "Chat's account connection needs attention. Your message is saved.",
+  replyErrorContext:
+    "This request needs a shorter context. Your conversation is saved; try a smaller request.",
+  replyErrorRate:
+    "Vertex AI quota or rate limit (429) was reached. Please retry in this conversation shortly.",
+  replyErrorPartialKept: "The part that arrived is kept above.",
+  replyErrorPartialNone: "No partial answer was kept.",
+  replyErrorRefLabel: "Ref",
+  continueResponse: "Continue",
 } as const;
 
 type Widen<T> = T extends string
@@ -822,6 +853,34 @@ const tr: UiCopy = {
   liveVoiceTalkPrompt: "Doğal konuşabilirsin. İstediğin an araya girebilirsin.",
   liveVoiceConnectCardHint: "Sohbette hesabı bağlamak için dokun",
   liveVoiceApprovalCardHint: "Sohbetteki onay kartını incelemek için dokun",
+  replyErrorTimeoutFirstByte:
+    "Model zamanında yanıt vermeye başlamadı, bu yüzden yanıt durduruldu.",
+  replyErrorTimeoutIdle: "Model bu yanıtın ortasında metin göndermeyi bıraktı.",
+  replyErrorDeadline: "Bu yanıt, tek bir tur için sunucu süre sınırına ulaştı.",
+  replyErrorProviderUnavailable:
+    "Model sağlayıcısı (Google Vertex AI) şu anda kullanılamıyor.",
+  replyErrorToolFailed:
+    "\u201c{tool}\u201d aracı başarısız oldu, bu yüzden yanıt tamamlanamadı.",
+  replyErrorTruncated: "Bu yanıt modelin en uzun çıktı sınırına ulaştı.",
+  replyErrorEmptyReply: "Model boş bir yanıt döndürdü.",
+  replyErrorBridgeOffline:
+    "Mac mini köprüsü çevrimdışı, bu yüzden yanıt tamamlanamadı.",
+  replyErrorUnknown:
+    "Yanıt şu anda tamamlanamadı. Mesajın kayıtlı — yeniden denemek için aşağıdaki düğmeye dokun.",
+  replyErrorWorkBoundary:
+    "Engellendi: Korn Ferry veya işveren gizli verileri kişisel Google AI modellerine gönderilemez.",
+  replyErrorBilling:
+    "Sağlayıcı (Google Cloud / Vertex AI) hesap kredi sınırına ulaşıldı. Sohbetin kayıtlı; kapasite açıldığında buradan devam edebilirsin.",
+  replyErrorAuth:
+    "Sohbet bağlantısının hesap ayarları kontrol edilmeli. Mesajın kayıtlı.",
+  replyErrorContext:
+    "Bu istek mevcut bağlama sığmıyor. Sohbetin kayıtlı; daha kısa bir istekle devam edebilirsin.",
+  replyErrorRate:
+    "Vertex AI kota veya anlık istek hızı sınırına (429) ulaşıldı. Biraz sonra aynı sohbetten yeniden deneyebilirsin.",
+  replyErrorPartialKept: "Gelen kısım yukarıda korundu.",
+  replyErrorPartialNone: "Kısmi yanıt korunmadı.",
+  replyErrorRefLabel: "Referans",
+  continueResponse: "Devam et",
 };
 
 export const uiCopy: { readonly en: UiCopy; readonly tr: UiCopy } = {

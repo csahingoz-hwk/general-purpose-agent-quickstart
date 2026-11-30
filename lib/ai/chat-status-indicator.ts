@@ -1,6 +1,10 @@
 import type { UseChatHelpers } from "@ai-sdk/react";
 import type { UiLocalePreference } from "@/hooks/use-ui-locale";
-import { safeModelError } from "@/lib/ai/context/errors";
+import {
+  formatReplyError,
+  type ReplyErrorInfo,
+  safeModelError,
+} from "@/lib/ai/context/errors";
 import {
   hasNonRetryableToolExecution,
   interruptedReply,
@@ -123,6 +127,8 @@ export function resolveChatReplyIndicatorState(opts: {
         (p.state === "input-streaming" || p.state === "input-available")
     );
 
+  const namedError = lastReplyError(lastMessage);
+
   let replyStatus: { text: string; visible: boolean } | null = null;
   if (!turnFinished && opts.status === "submitted") {
     replyStatus = { text: localCopy.statusThinking, visible: false };
@@ -130,6 +136,12 @@ export function resolveChatReplyIndicatorState(opts: {
     replyStatus = { text: localCopy.statusWorking, visible: true };
   } else if (!turnFinished && opts.status === "streaming") {
     replyStatus = { text: localCopy.statusReplying, visible: false };
+  } else if (
+    namedError &&
+    (opts.status === "error" || interrupted?.status === "interrupted")
+  ) {
+    // Named error (code + reference id) rendered in the UI language.
+    replyStatus = { text: formatReplyError(namedError, locale), visible: true };
   } else if (interrupted?.status === "interrupted") {
     replyStatus = {
       text: interrupted.retryable
@@ -167,4 +179,17 @@ export function resolveChatReplyIndicatorState(opts: {
     replyStatus,
     liveRegionText,
   };
+}
+
+/** The named error recorded on an assistant message, if any. */
+export function lastReplyError(
+  message: ChatMessage | undefined
+): ReplyErrorInfo | null {
+  if (message?.role !== "assistant") {
+    return null;
+  }
+  const part = [...message.parts]
+    .reverse()
+    .find((p) => p.type === "data-reply-error");
+  return part && part.type === "data-reply-error" ? part.data : null;
 }

@@ -333,7 +333,9 @@ test("Double failure (Vertex fails AND Copilot fails) surfaces clean error and p
   assert.equal(fallbacks.length, 1);
 
   const uiError = safeModelError(caught, "Hello there");
-  assert.match(uiError, /Retry response/i);
+  // Phase 1: a double provider failure is the named provider_unavailable error.
+  assert.match(uiError, /unavailable right now/i);
+  assert.match(uiError, /Ref: [2-9A-Z]{8}/);
   assert.doesNotMatch(
     uiError,
     /synthetic-unit-test-copilot-token|relay\.example|502/

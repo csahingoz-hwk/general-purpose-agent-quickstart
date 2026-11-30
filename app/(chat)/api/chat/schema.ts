@@ -44,6 +44,10 @@ export const postRequestBodySchema = z
     selectedBotSlug: z.string().max(64).optional(),
     timeZone: z.string().max(64).optional(),
     selectedVisibilityType: z.enum(["public", "private"]),
+    /** Resolved UI language; error copy uses it before the message language. */
+    uiLocale: z.enum(["en", "tr"]).optional(),
+    /** Continue button: resume the previous, cut-off assistant reply. */
+    continueReply: z.boolean().optional(),
   })
   .refine((body) => Boolean(body.message) !== Boolean(body.messages?.length), {
     message: "Submit a user turn or an approval continuation",
