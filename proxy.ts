@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
 import { isOwnerIdentity } from "./lib/access-policy";
+import { isOpaqueOriginApiRequest } from "./lib/security/opaque-origin";
 
 function isInstallAsset(pathname: string) {
   return (
@@ -14,6 +15,11 @@ export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   if (pathname === "/ping") {
     return new Response("pong");
+  }
+  // Sandboxed HTML previews have an opaque origin; never let them call the API
+  // (WebKit attaches the session cookie to such requests).
+  if (isOpaqueOriginApiRequest(pathname, request.headers.get("origin"))) {
+    return Response.json({ error: "Forbidden" }, { status: 403 });
   }
   // Home-screen install fetches these without an app session.
   if (isInstallAsset(pathname)) {

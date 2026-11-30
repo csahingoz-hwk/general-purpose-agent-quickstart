@@ -103,3 +103,30 @@ test("page requests route to createDocument (html); data dashboards stay on the 
     ).intentMatchedTools.includes("buildHtmlPageOrDashboard")
   );
 });
+
+test("A1.8 hardening: the proxy refuses API calls from an opaque (sandboxed) origin", async () => {
+  const { isOpaqueOriginApiRequest } = await import(
+    "../../lib/security/opaque-origin"
+  );
+  assert.equal(isOpaqueOriginApiRequest("/api/history", "null"), true);
+  assert.equal(isOpaqueOriginApiRequest("/api/chat", " NULL "), true);
+  assert.equal(isOpaqueOriginApiRequest("/demo/api/chat", "null"), true);
+  assert.equal(
+    isOpaqueOriginApiRequest("/api/chat", "https://app.example"),
+    false
+  );
+  assert.equal(isOpaqueOriginApiRequest("/api/chat", null), false);
+  assert.equal(isOpaqueOriginApiRequest("/chat/123", "null"), false);
+
+  const { NextRequest } = await import("next/server");
+  const { proxy } = await import("../../proxy");
+  for (const method of ["GET", "POST"]) {
+    const res = await proxy(
+      new NextRequest("http://localhost/api/history", {
+        method,
+        headers: { origin: "null", cookie: "session=x" },
+      })
+    );
+    assert.equal(res?.status, 403, method);
+  }
+});
