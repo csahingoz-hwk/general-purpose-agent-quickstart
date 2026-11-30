@@ -817,6 +817,7 @@ export async function POST(request: Request) {
       () => turnDeadline.abort(turnDeadlineError()),
       TURN_DEADLINE_MS
     );
+    turnDeadlineTimer.unref?.();
     const deadlineReached = () =>
       turnDeadline.signal.aborted && !request.signal.aborted;
 
