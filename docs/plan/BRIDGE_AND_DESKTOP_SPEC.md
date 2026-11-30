@@ -116,14 +116,26 @@ Reuse and extend `lib/mac-bridge/policy.ts` (the policy module is compiled into 
 | Zone | Default | Hard blocks (no approval can lift) | Needs approval |
 |---|---|---|---|
 | Workspace | Allow read and non-destructive commands inside `~/workspaces` | `sudo`, user management, keychain dumps, Tailscale changes, anything touching the owner's home, `.ssh`, `.env`, `osascript`, `launchctl` changes | `git push`, PR/issue/release actions, `rm`/`mv`, package publish or global install, network uploads |
-| Personal | **Ask every time** | Capturing a window of a denied app (password managers, banking, anything on the work-app list), reading outside granted folders, typing into secure text fields | Everything else that changes state. Reading a granted folder and a user-initiated capture do not ask again. |
+| Personal | Home folder is in scope (Q7, D16). Reads and new-file writes under the home directory, outside protected paths, do not ask every time | Capturing a window of a denied app (password managers, banking, anything on the work-app list); typing into secure text fields; **any path on the protected list** (keychains, `~/.ssh`, `~/.gnupg`, credential and token files, `.env` / netrc, cloud-CLI config, browser profiles and cookie stores, password-manager data). A symlink that resolves into a protected path is also refused. No approval can lift these. | Deletes, overwrites and moves (hard floor, no "always allow"). Everything else that changes state. |
 
-Local policy settings mirror Grok Bot's: **Ask every time**, **Always allow** (only for a named folder or a named read-only action), **Never allow**. Sends, deletes and purchases cannot be set to Always allow.
+Local policy settings mirror Grok Bot's: **Ask every time**, **Always allow** (only for a named read-only action; never for delete, overwrite, move, send or purchase), **Never allow**. Sends, deletes, overwrites and moves cannot be set to Always allow.
+
+### Protected paths (personal zone)
+
+Hard-blocked, even with approval. The implementer should treat this as a starting list and extend it if a new credential store appears:
+
+- Keychains: `~/Library/Keychains`, `/Library/Keychains`
+- Secrets and keys: `~/.ssh`, `~/.gnupg`, `~/.netrc`, `~/.aws`, `~/.config/gcloud`, `~/.config/gh`, `~/.kube`, `~/.docker/config.json`
+- Env and token files anywhere under the home folder whose names are `.env`, `.env.*`, `.npmrc`, or `credentials.json` / `application_default_credentials.json` in tool config directories
+- Browser profiles and cookie stores under `~/Library/Application Support` for Chrome, Chromium, Arc, Brave, Firefox, Safari, Edge, and `~/Library/Cookies`
+- Password-manager app data (1Password, Bitwarden, LastPass, KeePass and similar)
+
+Destructive file changes go to an app-managed trash (`~/Library/Application Support/Assistant/Trash`, or the system Trash with a recorded bookmark) and an undo log the owner can reverse in the app for at least 30 days. "Delete forever" is a second, separate approval.
 
 ## 7. Bridge daemon packaging
 
 - TypeScript, bundled to one file with the repo's existing worker build (`scripts/build-worker.ts`), run by Node under `launchd` as `botrunner`. New directory `bridge/` in the repo; shares `lib/mac-bridge/policy.ts`, `lib/worker/log-rotator.ts`, `lib/worker/health-server.ts`.
-- `launchd` plist derived from `ops/launchd/com.assistant.queue-worker.plist`: restart on crash, loopback health endpoint, rotated logs.
+- `launchd` plist derived from `ops/launchd/com.assistant.queue-worker.plist`: restart on crash, loopback health endpoint, rotated logs. A separate Phase 2 plist, `ops/launchd/com.assistant.tick.plist`, calls `/api/cron/tick` every minute (D3) and can ship before this daemon exists; the daemon absorbs that timer in Phase 5.
 - Configuration file holds only the server URL and the device id. No secrets on disk outside the Keychain.
 - The old `scripts/mac-worker.ts` (which reads `POSTGRES_URL` on the Mac) is retired when the bridge ships.
 - Update: `assistant-bridge update` pulls a signed release artifact from the app's own `/api/bridge/release` and verifies its signature before swapping. No auto-update without the owner pressing a button in Setup.
@@ -141,7 +153,7 @@ Swift 6, SwiftUI + AppKit, one target, no third-party runtime. New directory `de
 | `BridgeClient` | Pairing, signed long-poll, job execution for the personal zone | `URLSession`, CryptoKit, Keychain Services |
 | `ScreenContext` | Window picker and still capture; shows what will be sent before the first few sends | ScreenCaptureKit (`SCContentSharingPicker`, `SCScreenshotManager`) |
 | `AppControl` | Read the accessibility tree of the frontmost app; press, type, choose menu items; open apps and files | `AXUIElement`, `NSWorkspace` |
-| `FolderAccess` | Folders the owner granted; all file jobs resolve against them | security-scoped bookmarks |
+| `FolderAccess` | Owner's home folder minus protected paths; all file jobs resolve against this, with trash and an undo log | security-scoped bookmark for the home directory |
 | `Approvals` | Native notification with Approve / Deny; opens the approval card for anything that needs reading | `UNUserNotificationCenter` |
 | `Permissions` | First-run checklist with live status for Screen Recording, Accessibility, Notifications, Login item | TCC status calls, `SMAppService` |
 | `Governor` | Reports running agent processes and free memory to the shared governor | `sysctl`, process list |
@@ -149,14 +161,14 @@ Swift 6, SwiftUI + AppKit, one target, no third-party runtime. New directory `de
 Behaviour rules:
 
 1. **The screen is never watched in the background.** A capture happens only when the owner presses the hotkey or the attach button, or approves a specific step of a running task. While a task has screen access the menu-bar icon shows the observing state and a thin border is drawn around the captured window.
-2. **Window, not screen.** The default capture target is one window chosen with the system picker. Whole-screen capture is not offered unless Q6 says the Mac is personal only.
+2. **Window by default; whole-screen allowed.** The usual capture target is one window chosen with the system picker. Because the Mac mini is personal only (Q6), whole-screen capture may be offered. It still uses a preview, the denied-app list, a local work-data check and the observing indicator.
 3. **Preview before send** for the first ten captures and whenever the window belongs to an app not seen before.
 4. **Denied apps.** A bundle-id list (password managers, banking apps, the work-app list) is never captured or controlled.
 5. **Text check before upload.** Window title and any text read from the accessibility tree pass through the Korn Ferry / restricted-data check; on a hit the capture is refused locally and nothing is uploaded.
 6. **The app holds no model keys.** It sends context to the Vercel chat route and renders the stream; it never calls a model provider directly.
 7. **Quit means quit.** Quitting the app stops the personal zone entirely. The workspace bridge is unaffected.
 
-Signing and distribution: Developer ID signature and notarisation if the owner has a developer account (Q5); otherwise a locally created signing identity, with the known cost that macOS may re-ask for permissions after an update. No App Store build.
+Signing and distribution: Developer ID signature and notarisation with the owner's Apple Developer account (Q5, yes). The same account is used if an iOS target is added later. No App Store build in Phase 6.
 
 ## 9. What is deliberately not in the desktop app
 
@@ -173,3 +185,54 @@ Signing and distribution: Developer ID signature and notarisation if the owner h
 | `scripts/mac-worker.ts` polling Postgres from the Mac | cloud executor (Phase 2) + bridge | Remove in Phase 5 |
 | `MAX_CONCURRENT_MAC_AGENTS = 3` | 2 | Phase 5, first commit |
 | `SupportedMacCli` includes `t3`, `copilot`, `cursor` | `claude`, `codex`, `agy`, `opencode` | Phase 5. `cursor` is removed outright (owner rule: no Cursor cloud agents; removing the local entry avoids any ambiguity). |
+
+## 11. iOS later
+
+The later iPhone and iPad app is for **natural native use**, instead of opening the web app in a browser. Same account, same chats, same approvals, same Mac mini. It is not in Phases 0–9.
+
+### Package shape (must exist in Phase 6)
+
+Create `desktop/AssistantKit` as a Swift Package with iOS and macOS destinations (SwiftUI, minimum versions to be chosen against the macOS 27 / iOS 27 SDKs at the start of Phase 6):
+
+| Target | What it holds | Used by |
+|---|---|---|
+| `AssistantKit` | Signed API client, auth session, chat and approval models, streaming parser, voice session, push registration, locale / Turkish copy bindings | macOS app and later iOS app |
+| `AssistantMac` | Menu bar, hotkeys, ask panel, ScreenCaptureKit, Accessibility, home-folder access, Keychain, `launchd` companion status | macOS only |
+| `AssistantIOS` (later) | Phone/iPad navigation, widgets, share sheet, App Intents / Shortcuts, background push | iOS / iPadOS only |
+
+The Phase 6 macOS app links `AssistantKit` + `AssistantMac`. The Phase 6 bar is that `AssistantKit` compiles for iOS in Xcode. An App Store listing, TestFlight and an iOS acceptance suite wait for the later phase.
+
+### What iOS can and cannot do
+
+- **Can:** sign in as the owner; chat and voice; see and answer approval cards; start or watch a cloud task; start a **remote** Mac mini job through the bridge (coding, a local file, a window capture if the desktop app is running); receive push when a routine, task or approval needs him; run an App Intent or Shortcut ("morning brief", "ask the assistant…", "run this on the Mac mini").
+- **Cannot:** system-wide computer use on the phone or iPad (Apple does not allow a personal assistant to drive other apps the way Accessibility can on a Mac the owner sits at). No local Claude, Codex or `agy` processes. No home-folder access to the iPhone's files beyond what the user explicitly shares through the share sheet or a document picker.
+
+### Push and App Intents
+
+- APNs is registered through the cloud backend, not through the Mac mini. A background task, a routine or an approval creates a push on the server.
+- App Intents / Shortcuts are thin clients: they call the same APIs as the app and must not embed keys.
+
+## 12. Backend after native apps
+
+Having macOS and iOS apps does not remove the cloud backend. The apps are clients. Something in the cloud has to keep running when the phone is locked, the Mac is busy, or neither app is open:
+
+- the agent loop and task executor
+- memory and workstreams
+- the vault and provider keys (these never move onto a phone)
+- schedule claims (Cloud Scheduler is the primary caller of `/api/cron/tick`; the Mac ticker is a backup only)
+- Telegram
+- push notification fan-out
+
+| Host | Role |
+|---|---|
+| **Cloud Run + Cloud Scheduler** on the hawkeyedlion Ultra / welcome credits | **The planned backend**, including after native apps ship. Web UI may become optional or thin. (D1, D18, D19) |
+| **Vercel Hobby** | Temporary host until the Cloud Run cut-over. No Vercel Pro. |
+| **Vercel Pro** | Not required; only if the owner later chooses it. |
+| **Mac mini alone** | **Not recommended.** Sleep, power loss or a busy 8 GB machine would take down chat, Telegram, schedules and push. The Mac stays the place for subscription CLIs, screen, files, and the on-device persona (D21). |
+
+The iOS app always talks to this cloud backend. It never talks to the Mac mini except through jobs the backend already issued to the bridge.
+
+
+## 13. Agent persona in the native apps
+
+The shared Swift package hosts the on-device persona (D21): SwiftUI + Rive default, states idle / listening / thinking / speaking / working, amplitude-synced to Live playback and capture. The desktop app and a later iOS target use the same component. It must stay within the 8 GB Mac mini budget (pause when hidden; no real-time Veo). Media previews (Imagen stills, Veo clips) are also in this package, as ordinary artifact views, separate from the persona.

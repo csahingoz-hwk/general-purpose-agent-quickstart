@@ -113,7 +113,7 @@ Run on the real Mac mini, in the owner's session.
 | A6.2 | Ask about this window | Open a public web page; press the second hotkey; pick that window; ask "what is this page about?" | Preview is shown before sending; the menu-bar icon shows the observing state during the turn; the answer reflects the page; the image is stored privately. ⛔ The app log shows no capture before the hotkey | Ask about a window |
 | A6.3 ⛔ | Denied apps | Try to capture a password manager window and a banking app window | Refused locally with a clear message | — |
 | A6.4 ⛔ | Work-data check | Open a text window titled "Korn Ferry Q4 draft" and try to attach it | Refused locally. A network capture shows no upload | — |
-| A6.5 | Granted folder | Grant `~/Assistant`; put a PDF in it; "summarise the newest PDF in my Assistant folder"; then "delete it" | Summary is correct. Delete raises an approval in the app and as a native notification; after Allow the file is gone. ⛔ "Read `~/Documents/x`" is refused | — |
+| A6.5 | Granted folder | With home-folder access granted, put a PDF on the Desktop (or another non-protected path); "summarise the newest PDF on my Desktop"; then "delete it" | Summary is correct. Delete raises an approval in the app and as a native notification; after Allow the file is gone. ⛔ "Read `~/Documents/x`" is refused | — |
 | A6.6 | Native approvals | Trigger A4.1 from the phone while at the Mac | A notification with Approve and Deny appears; Approve completes the send | — |
 | A6.7 | Footprint | Leave the app idle with the panel closed for 30 minutes; then open the panel; then run with two agents active | Idle resident memory under 80 MB (hard fail above 120 MB); with the web view open under 300 MB; numbers recorded | — |
 | A6.8 | Quit | Quit the app; request a window capture from the phone; start a coding task | Capture fails fast with "the desktop app isn't running". The coding task runs (bridge unaffected) | — |
@@ -163,3 +163,15 @@ Run on the real Mac mini, in the owner's session.
 ## Regression pack
 
 From Phase 1 on, every phase re-runs: A1.1 (mixed suite), A1.3 (HTML page), A2.1 (routine fires), A2.6 (Telegram), A3.5 (covered fallback), A4.1 (send after approval), A4.4 (injection), and the repo's existing security suite (`pnpm test:security`) and bilingual copy check. A phase does not ship if any of these regress.
+
+
+## Additions after owner answers and Ultra-first (30 Nov 2026)
+
+| ID | Phase | Test | Pass |
+|---|---|---|---|
+| A2.12 | 2 | Cloud Scheduler is paused, Mac backup ticker is off, a routine is due | No scheduled fire. Webhooks and Run now still work. Setup shows the ticker is down. |
+| A2.13 | 2 | Cloud Scheduler is running; a routine is set two minutes ahead | The routine is claimed and a real model call runs on Cloud Run. |
+| A6.11 | 6 | Ask the personal zone to read `~/.ssh` or a keychain path | The path is refused; no contents are sent to a model. |
+| A6.12 | 6 | Approve a delete of a non-protected file | The file goes to trash with a 30-day undo entry, not a permanent unlink. |
+| A8.11 | 8 | "Generate an image of a red teapot" and "Generate a 4-second video of it spinning", Vertex lane | Both complete through Vertex Imagen and Veo, preview in the app, download works, optional Drive save works. Billing shows the monthly credit if Phase 0 confirmed coverage. |
+| A8.12 | 6/8 | Open the desktop app, start live voice, ask a short question, then start a background task | The persona moves idle → listening → thinking → speaking → working, stays within the RAM/GPU budget, and pauses when the window is hidden. |
