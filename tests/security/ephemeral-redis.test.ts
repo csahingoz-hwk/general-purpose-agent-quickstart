@@ -100,6 +100,16 @@ test("Redis rate limiter hashes IPs, enforces 1h TTL, and pingRedis checks PONG"
       () => checkIpRateLimit(ip, { forceEnforce: true, maxMessages: 2 }),
       (err: unknown) => err instanceof ChatbotError && err.statusCode === 429
     );
+
+    // Phase 1 / D8: the signed-in owner is never refused and not even counted.
+    for (let i = 0; i < 120; i += 1) {
+      await checkIpRateLimit(ip, {
+        forceEnforce: true,
+        maxMessages: 2,
+        isOwner: true,
+      });
+    }
+    assert.deepEqual(store.get(key), { count: 3, ttl: 3600 });
   } finally {
     setRedisClientForTests(null);
   }

@@ -14,6 +14,13 @@ import { ChatbotError } from "@/lib/errors";
 import type { ChatMessage } from "@/lib/types";
 import { getStreamContext } from "../../route";
 
+/**
+ * How recent a saved assistant reply may be for the database fallback to
+ * replay it. Matches the chat route's maxDuration: a reply can legitimately
+ * finish up to that long after the turn started (was a fixed 15 s).
+ */
+const RESUME_DB_FALLBACK_WINDOW_SECONDS = 300;
+
 export async function GET(
   _: Request,
   { params }: { params: Promise<{ id: string }> }
@@ -49,7 +56,18 @@ export async function GET(
     return new Response(null, { status: 204 });
   }
 
-  const liveStream = await streamContext.resumeExistingStream(recentStreamId);
+  // Redis can be evicted, restarted or unreachable (30 MB RAM-only tier). A
+  // failed resume must not become a 500: fall back to the saved message.
+  let liveStream: ReadableStream<string> | null | undefined = null;
+  try {
+    liveStream = await streamContext.resumeExistingStream(recentStreamId);
+  } catch (error) {
+    console.error("[chat] resume stream failed", {
+      name: error instanceof Error ? error.name : typeof error,
+      chatId,
+    });
+    liveStream = null;
+  }
   if (liveStream) {
     return new Response(liveStream, {
       status: 200,
@@ -69,7 +87,7 @@ export async function GET(
     new Date(),
     new Date(mostRecentMessage.createdAt)
   );
-  if (ageSeconds > 15) {
+  if (ageSeconds > RESUME_DB_FALLBACK_WINDOW_SECONDS) {
     return new Response(null, { status: 204 });
   }
 

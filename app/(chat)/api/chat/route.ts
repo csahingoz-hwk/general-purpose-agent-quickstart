@@ -16,6 +16,7 @@ import {
   type ResumableStreamContext,
 } from "resumable-stream";
 import { auth } from "@/app/(auth)/auth";
+import { isOwnerIdentity } from "@/lib/access-policy";
 import {
   extractFailedToolsFromMessages,
   extractFailedToolsFromModelMessages,
@@ -351,7 +352,9 @@ export async function POST(request: Request) {
       prefetchedExplicitSavedFact,
       prefetchedSkills,
     ] = await Promise.all([
-      checkIpRateLimit(ipAddress(request)),
+      checkIpRateLimit(ipAddress(request), {
+        isOwner: isOwnerIdentity(session.user),
+      }),
       acquireChatLock(id),
       getChatById({ id }),
       getMessagesByChatId({ id }).catch(() => [] as DBMessage[]),

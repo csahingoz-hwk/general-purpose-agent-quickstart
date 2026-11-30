@@ -134,8 +134,20 @@ export async function pingRedis(): Promise<boolean> {
 
 export async function checkIpRateLimit(
   ip: string | undefined,
-  options?: { forceEnforce?: boolean; maxMessages?: number }
+  options?: {
+    forceEnforce?: boolean;
+    maxMessages?: number;
+    /**
+     * Signed-in owner session (verified by the caller with `isOwnerIdentity`).
+     * The owner is never refused by the app (D8); the per-IP limit protects
+     * against anonymous abuse only.
+     */
+    isOwner?: boolean;
+  }
 ) {
+  if (options?.isOwner) {
+    return;
+  }
   if ((!isProductionEnvironment && !options?.forceEnforce) || !ip) {
     return;
   }
