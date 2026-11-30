@@ -1,6 +1,6 @@
 # Open questions for Çağlar
 
-Answered on 30 November 2026, 20:36 (Europe/London), except Q4, Q8 and Q9, which stay on their recommended defaults and are marked **assumed**. An implementer should treat assumed items as settled unless the owner changes them.
+Answered on 30 November 2026, 20:36 (Europe/London), except Q4, Q8 and Q9, which stay on their recommended defaults and are marked **assumed**. Q10 (avatar source and rights) is **open** and blocks shipping the 3D character. An implementer should treat assumed items as settled unless the owner changes them.
 
 | # | Question | Status | Decision | Consequence | Phase |
 |---|---|---|---|---|---|
@@ -13,6 +13,8 @@ Answered on 30 November 2026, 20:36 (Europe/London), except Q4, Q8 and Q9, which
 | **Q7** | Which folders may the assistant touch? | **Answered** | **The whole home folder**, with safeguards (D16). | The personal zone may read and write under the owner's home, except protected paths. Deletes, overwrites and moves always ask. Destructive changes go to a trash with an undo log, not a permanent delete. The workspace zone (`botrunner`) still cannot reach the owner's home. | 6 |
 | **Q8** | Channels beyond Telegram? | **Assumed** | Telegram plus email-in through Gmail. Nothing else yet. | WhatsApp, Slack and iMessage wait. Each new channel is a later, separate slice of Phase 8. | 8 |
 | **Q9** | Is Gemini 3.8 Live acceptable until a Gemini 4 live model exists? | **Assumed** | **Yes.** This is not Gemini 3.8 Flash, which remains banned. | Live voice keeps the current Live model. The name is one setting and changes when a Gemini 4 live model is available. | 8 |
+| **Q10** | Where did the constellation-wizard reference come from, and do we have the rights to use it and a closely matching 3D / animated derivative in the shipped iOS, macOS and web apps? | **Open** | Needed before the asset track starts in earnest, and before the character ships. The file may stay in the private plan folder until then. | See D22 and [AVATAR_SPEC.md](AVATAR_SPEC.md). A placeholder orb can still ship in Phase 6. | 6, asset track |
+| **Q11** | Name of the assistant, and any Live voice preference? | **Open** | Optional; not a blocker for modelling. | Shown in the app chrome and used when picking a Live voice. | 6, 8 |
 
 ## Things we will do unless you object
 
@@ -20,7 +22,7 @@ These are defaults, not questions. Say so if any is wrong.
 
 1. Every email, message, post, delete and purchase asks you first, even when you asked for it in the same chat. There will be no "always allow" for these. The same hard floor covers local deletes, overwrites and moves in the home folder.
 2. You connect Gmail, Calendar, Drive and GitHub yourself with a Connect button. Everything else is set up by the implementer and shown in Setup as a checklist with status. Three small things only you can do, each with written steps: sign in to Claude Code, Codex and `agy` on the Mac mini; answer the macOS permission prompts for the desktop app; type the pairing code.
-3. No screen in the app will ever ask you to paste an API key. Keys stay in Vercel settings.
+3. No screen in the app will ever ask you to paste an API key. Keys stay in Cloud Run / Secret Manager (or the current vault), never in the UI.
 4. No spending limits inside the app. It stops only when a provider says the quota or credit is exhausted, and tells you which provider.
 5. Korn Ferry material is refused everywhere in the app, not only on Google models.
 6. At most two local agents run at once on the Mac mini. A third request waits in the queue and the app tells you it is waiting.

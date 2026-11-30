@@ -235,4 +235,4 @@ The iOS app always talks to this cloud backend. It never talks to the Mac mini e
 
 ## 13. Agent persona in the native apps
 
-The shared Swift package hosts the on-device persona (D21): SwiftUI + Rive default, states idle / listening / thinking / speaking / working, amplitude-synced to Live playback and capture. The desktop app and a later iOS target use the same component. It must stay within the 8 GB Mac mini budget (pause when hidden; no real-time Veo). Media previews (Imagen stills, Veo clips) are also in this package, as ordinary artifact views, separate from the persona.
+The shared Swift package hosts the on-device persona (D21, D22). Phase 6 ships a placeholder orb. Once [AVATAR_SPEC.md](AVATAR_SPEC.md) is signed off and Q10 is yes, the default runtime is hybrid: HEVC-with-alpha loops of the constellation wizard plus a realtime orb overlay (thinking / working indicator, voice amplitude). The desktop app and a later iOS target use the same component. Stay within the 8 GB Mac mini budget (pause when hidden; no real-time Veo for the face). Media previews (Imagen stills, Veo clips) are ordinary artifact views, separate from the persona.

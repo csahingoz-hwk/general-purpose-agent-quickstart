@@ -20,7 +20,8 @@
 [research/02-vendor-verification.md](research/02-vendor-verification.md) ·
 [research/03-tests-and-ops-inventory.md](research/03-tests-and-ops-inventory.md) ·
 [STATUS.md](STATUS.md) ·
-[ULTRA_FIRST.md](ULTRA_FIRST.md)
+[ULTRA_FIRST.md](ULTRA_FIRST.md) ·
+[AVATAR_SPEC.md](AVATAR_SPEC.md)
 
 ---
 
@@ -87,7 +88,7 @@ Phases 2 and 3 can run in parallel. Phase 7's remote-connector half can start be
 5. **The personal zone may use the whole home folder**, with deletes always asking, protected paths blocked, and a trash/undo log. The workspace zone still cannot see the home folder. (D16)
 6. **Google AI Studio Managed Agents is an optional, credit-covered sandbox tool, not a move.** The everyday loop stays on our AI SDK code on Cloud Run. (D12, section 4.6, section 10)
 7. **Default media is Vertex Imagen and Veo**, with in-app previews on web and native apps. Credit coverage is expected but confirmed in Phase 0. (D20)
-8. **The agent look is an on-device, Muse-like persona** (Rive / SwiftUI first), shared by macOS and iOS, near-zero runtime cost. (D21)
+8. **The agent look is the constellation wizard** in the owner's still, as a measured pixel-perfect 3D match, running as pre-rendered loops plus a live orb overlay on macOS and iOS. A placeholder orb ships first. Rights are Q10. (D21, D22, [AVATAR_SPEC.md](AVATAR_SPEC.md))
 
 
 ---
@@ -525,7 +526,7 @@ Rules for every phase:
 
 ### Phase 6: Desktop app
 
-**Scope.** Spec section 8, without app control: status item, hotkey, ask panel, web view, pairing as the personal device, window and (optional) whole-screen capture with preview, home-folder file jobs under D16, native approval notifications, permission checklist, Turkish. Sign and notarise with the owner's Apple Developer account (Q5). Put chat, voice, notifications, media previews and the API client in a multiplatform Swift package from day one so an iOS target can be added later (D17, spec "iOS later"); do not ship iOS in this phase. Ship the on-device agent persona in that package (D21): a Rive/SwiftUI placeholder is enough if the owner has not yet answered the design inputs; hook it to idle / listening / thinking / speaking / working and to voice amplitude. Server side: `screen.capture`, `fs.*`, `app.open` and `notify` job kinds; attaching a captured window to a chat turn as an image; `attachWindow` and local-file tools in the registry, gated by device presence.
+**Scope.** Spec section 8, without app control: status item, hotkey, ask panel, web view, pairing as the personal device, window and (optional) whole-screen capture with preview, home-folder file jobs under D16, native approval notifications, permission checklist, Turkish. Sign and notarise with the owner's Apple Developer account (Q5). Put chat, voice, notifications, media previews and the API client in a multiplatform Swift package from day one so an iOS target can be added later (D17, spec "iOS later"); do not ship iOS in this phase. Ship the on-device agent persona in that package (D21, D22): a **placeholder orb** first, hooked to idle / listening / thinking / speaking / working and to voice amplitude. When the wizard pack in [AVATAR_SPEC.md](AVATAR_SPEC.md) is signed off and Q10 is yes, replace the orb with the hybrid loops and the live orb overlay. Server side: `screen.capture`, `fs.*`, `app.open` and `notify` job kinds; attaching a captured window to a chat turn as an image; `attachWindow` and local-file tools in the registry, gated by device presence.
 
 **Acceptance (summary).** The hotkey opens the panel and a question streams an answer; "open full chat" shows the same thread. "Ask about this window" captures only after the picker, shows the observing state, and the answer reflects the window. A denied app and a window whose title trips the work-data check are refused locally with no upload. A file in the home folder can be summarised; deleting or moving it asks, lands in the trash, and can be undone from the log; a protected path (for example `~/.ssh`) is refused with no approval that can lift it. Idle memory is under the target. Quitting the app stops personal jobs and leaves the bridge running. The shared package builds for iOS in Xcode without shipping an iOS app. The persona animates the five states without exceeding the RAM/GPU budget and pauses when hidden. Tests A6.1–A6.12 and A8.12 as soon as live voice is attached.
 
@@ -564,38 +565,25 @@ Four slices, shippable separately.
 
 ### Agent persona & motion design
 
-The owner wants a sophisticated, Muse-like agent look and animation (30 Nov 2026, 20:49) and asked whether that is cheap. **Yes: the live persona should be on-device, so runtime cost is near zero.** It does not call Vertex on every frame. Optional Veo clips are only for onboarding, a trailer, or rare scripted moments, and those do use the media lane (D20).
+The owner first asked for a sophisticated, Muse-like look (30 Nov 2026, 20:49). Later the same evening he supplied a still of an elderly constellation wizard and asked for **pixel-perfect matching 3D animation** (21:59). That still is [assets/avatar_reference.webp](assets/avatar_reference.webp). The full breakdown, pipeline, runtime comparison and rights question are in [AVATAR_SPEC.md](AVATAR_SPEC.md) and D22.
 
-**Recommendation.** Ship a shared **SwiftUI** persona in the multiplatform package (Phase 6, also used later on iOS). Drive it with a **Rive** state machine first (Muse-like motion, small file, amplitude inputs). Fall back to Lottie for linear loops, or a Metal/SwiftUI shader if the design is an abstract orb rather than a character. A **Blender-made 3D** character (USDZ in RealityKit) is an optional second skin, not the default, because of the 8 GB Mac mini.
+**Recommendation.** Keep the persona on-device (near-zero runtime cost). Ship a **placeholder orb** in Phase 6. In a **parallel asset track**, model the wizard in Blender 5.x to a measured hero-frame match (SSIM ≥ 0.90, LPIPS ≤ 0.12, plus owner sign-off — "pixel perfect" is that contract, not a literal guarantee in motion). The **runtime is a hybrid**: pre-rendered HEVC-with-alpha loops for the character, plus a realtime orb glow and sparkle trail driven by voice amplitude. The orb is the thinking / working indicator. A full realtime RealityKit USDZ is not the default, because of the 8 GB Mac mini and iPhone battery. Optional Veo image-to-video is only for motion concepts.
 
-| State | When | Motion |
-|---|---|---|
-| Idle | App open, nothing in flight | Slow breathing / ambient loop |
-| Listening | Live voice or push-to-talk is capturing | Attention pose; mic level can add a slight lean |
-| Thinking | Model or tool step in progress | Looping think; cancel or progress still visible in the UI |
-| Speaking | Live or playback audio | Viseme or scale tied to **voice amplitude** (and Live visemes if the API provides them) |
-| Working | A background task or Mac job is running | Distinct "busy" loop; not the same as thinking |
+| State | Agent event | Character loop | Orb overlay |
+|---|---|---|---|
+| Idle | App open, nothing in flight | Slow breath, slight drift | Dim, slow sparkle |
+| Listening | Live or push-to-talk capture | Attention lean | Pulse on mic amplitude |
+| Thinking | Model or tool step | Still, close to the hero smile | **Primary indicator:** brighter, trail spins |
+| Speaking | TTS or Live playback | Visemes from TTS timings (ARKit 52) | Glow follows voice amplitude |
+| Working | Background or Mac job | Distinct busy loop | Fast trail |
+| Success | A task or send finished well | Short one-shot, then idle | Brief gold bloom |
+| Error | A failed or blocked action | Short one-shot, then idle | Flatten the glow |
 
-**Performance budget (8 GB Mac mini, two local agents still allowed).** The persona is a small view (menu-bar panel, chat header, or a compact stand-alone orb), not a full-screen 3D scene. Targets to confirm on device in Phase 6: roughly **under 50 MB extra RAM**, well under 10% GPU while idle, paused when the app is hidden, one shared asset for macOS and iOS (and a lighter Lottie or CSS stand-in on the web if needed). No Unreal or MetaHuman runtime in the app. No real-time Veo or Colab render for the face.
+**Performance budget (8 GB Mac mini, two local agents still allowed).** A small view (menu-bar panel or chat header), not a full-screen 3D scene. Targets to confirm on device: roughly **under 50 MB extra RAM**, well under 10% GPU while idle, paused when hidden, one shared pack for macOS and iOS. No Unreal or MetaHuman runtime. No real-time Veo for the face.
 
-**What this is not.** It is not a Google-hosted "intelligent UI" from Agent Engine. Vertex supplies the voice and the media; we supply the face. It is not a Fab or MetaHuman character unless the owner later supplies an original or clearly licensed asset that may be embedded in an app (standing rule: free characters only; paid Fab assets must not be obtained or remodelled).
+**Cost.** Runtime **£0**. Modelling and renders on Colab L4 (Ultra compute units). Optional approved Veo concept clips on the monthly credit if Phase 0 confirms coverage. Ask before any paid image-to-3D API. Effort: about 3–5 days for the hero-frame match, 1–2 further weeks for loops and visemes, 2–4 days to integrate.
 
-**Cost.** Rive / Lottie / SwiftUI / Metal at runtime: **£0**. Design time is the real cost (our work, or a designer he chooses). Optional Veo clips bill the monthly Ultra credit if coverage is confirmed (D20). A commissioned illustrator or Rive designer is a separate, approved expense, not an Ultra feature.
-
-#### Design inputs needed from the owner
-
-Please answer these before Phase 6 polish (a placeholder orb can ship without them):
-
-1. **Direction:** abstract orb / mark, stylised character, or typographic wordmark?
-2. **References:** two or three stills or clips (Muse, or anything else he likes).
-3. **Personality:** calm, witty, formal, playful — three adjectives are enough.
-4. **Name and voice:** does the assistant have a name? Any preference for the Live voice?
-5. **Colour and type:** brand colours, dark and light, or "match the system".
-6. **Face or no face:** if a face, it must not be a real person's likeness without rights.
-7. **3D or not:** stay on Rive 2D, or also budget a low-poly Blender character later?
-8. **Motion intensity:** subtle (almost still at idle) or more expressive?
-9. **Where it appears:** menu bar only, chat header, full-panel companion, iOS Dynamic Island / lock screen?
-10. **Designer:** should we draft from the references, or will he bring a designer / his own Blender mesh?
+**Rights.** Do not ship the still or a 3D derivative until the owner confirms the source and the rights (Q10). The assistant's name and Live voice are Q11.
 
 ---
 
@@ -636,7 +624,7 @@ Phase 0 must confirm that the Cloud project is linked to the billing account tha
 |---|---|
 | **Ultra-first** | D19; [ULTRA_FIRST.md](ULTRA_FIRST.md); Vertex / `agy` / Colab L4 / Flow / Imagen / Veo / Drive / Cloud Run first; Claude and GPT secondary |
 | **Default media is Vertex Imagen and Veo, with in-app previews** | D20; section 4.7; Phase 8c; credit coverage verified in Phase 0 |
-| **On-device agent persona; UI is our build** | D21; section "Agent persona & motion design"; Agent Engine is not the UI (4.6) |
+| **On-device agent persona; UI is our build** | D21, D22; [AVATAR_SPEC.md](AVATAR_SPEC.md); Agent Engine is not the UI (4.6). Hybrid runtime: pre-rendered loops + live orb. Placeholder orb first. |
 | No internal budget limits; stop only on real provider quota errors | D8; Phase 1 item 6; Phase 3 item 6; error names the provider (5.4); test A3.7 |
 | Backend keys in Vercel env, never in the UI | 6.2; Setup rows link out instead of taking input; no key on the Mac; tests A3.8, A5.10 |
 | He only connects Gmail / Calendar / Drive / GitHub; Setup checklist for the rest | Setup sections "You connect" and "Set up for you" (Phase 3 item 4) |
@@ -679,7 +667,8 @@ Phase 0 must confirm that the Cloud project is linked to the billing account tha
 | 23 | Welcome credit ends 11 Feb 2027, or the Free Trial account is not upgraded | High if ignored | Infra stops or starts billing the card | Calendar reminder in Phase 0; upgrade to paid before that date so the monthly Ultra credit can apply |
 | 24 | Ultra moves from 20x to 5x in December 2026 | Assumed in the benefits notes | Tighter `agy`, Flow and Cloud credit | Plan budgets on 5x; Setup shows usage; no internal caps |
 | 25 | Monthly Ultra credit might exclude some Vertex media SKUs | Medium until Phase 0 | A Veo test could hit the card | Phase 0: one Imagen + one short Veo, confirm Billing → Credits; open Discount Exclusions; stop and tell the owner if it misses |
-| 26 | A heavy 3D persona on an 8 GB Mac mini | Medium if 3D is chosen first | Swap and dropped frames next to two local agents | Default is Rive 2D; 3D is optional and budgeted; pause when hidden |
+| 26 | A heavy realtime 3D persona on an 8 GB Mac mini | Medium if option (a) is chosen | Swap and dropped frames next to two local agents | Default runtime is hybrid loops + orb overlay (D22); pause when hidden |
+| 27 | No confirmed rights in the wizard still (Q10) | High if ignored | We cannot ship the character | Asset track waits on Q10; placeholder orb still ships; file may stay in the private plan folder |
 | 21 | A home-folder file job hits a protected path or a delete is approved by mistake | Medium (attempts) / low (harm if safeguards hold) | Data loss | Hard-blocked paths; deletes always ask; trash plus undo log for 30 days (D16) |
 
 ---
@@ -713,7 +702,7 @@ Not verified and to be checked before Phase 9: whether custom tools or MCP serve
 
 Answers of 30 November 2026, 20:36 (Europe/London) are in [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md).
 
-**Settled:** Q1 no Vercel Pro, backend on Google Cloud (refined later on 30 Nov); Q2 yes, the app may start Claude Code on the Mac; Q3 no per-token Claude fallback; Q5 yes to an Apple Developer account; Q6 no Korn Ferry material on the Mac mini screen; Q7 whole home folder with the D16 safeguards. Ultra-first is D19. Vertex Imagen/Veo is the default media lane (D20). The agent persona is on-device (D21); design inputs are listed in the persona section and are not blockers for Phases 0–5.
+**Settled:** Q1 no Vercel Pro, backend on Google Cloud (refined later on 30 Nov); Q2 yes, the app may start Claude Code on the Mac; Q3 no per-token Claude fallback; Q5 yes to an Apple Developer account; Q6 no Korn Ferry material on the Mac mini screen; Q7 whole home folder with the D16 safeguards. Ultra-first is D19. Vertex Imagen/Veo is the default media lane (D20). The persona is the constellation wizard (D22); a placeholder orb ships first. **Open:** Q10 (source and rights for the still) blocks shipping the 3D character; Q11 (name and voice) is optional.
 
 **Assumed (recommended defaults, change if he says so):** Q4 list whatever the signed-in CLIs report at Phase 5; Q8 Telegram plus Gmail email-in only; Q9 Gemini 3.8 Live is acceptable until a Gemini 4 live model exists.
 

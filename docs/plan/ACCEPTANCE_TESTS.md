@@ -175,3 +175,13 @@ From Phase 1 on, every phase re-runs: A1.1 (mixed suite), A1.3 (HTML page), A2.1
 | A6.12 | 6 | Approve a delete of a non-protected file | The file goes to trash with a 30-day undo entry, not a permanent unlink. |
 | A8.11 | 8 | "Generate an image of a red teapot" and "Generate a 4-second video of it spinning", Vertex lane | Both complete through Vertex Imagen and Veo, preview in the app, download works, optional Drive save works. Billing shows the monthly credit if Phase 0 confirmed coverage. |
 | A8.12 | 6/8 | Open the desktop app, start live voice, ask a short question, then start a background task | The persona moves idle → listening → thinking → speaking → working, stays within the RAM/GPU budget, and pauses when the window is hidden. |
+
+## Avatar track (30 Nov 2026, constellation wizard)
+
+See [AVATAR_SPEC.md](AVATAR_SPEC.md) and D22. The 3D character tests run only after Q10 is yes.
+
+| ID | Phase | Test | Pass |
+|---|---|---|---|
+| A6.13 | 6 | First desktop (and shared-package) ship, before the wizard pack is signed off | A placeholder orb runs the idle / listening / thinking / speaking / working states, follows voice amplitude, stays within the RAM/GPU budget, and pauses when hidden. The wizard still is not in the app bundle. |
+| A8.13 | Asset track | Render the hero frame at 1600×1600 against `docs/plan/assets/avatar_reference.webp` | SSIM ≥ 0.90, LPIPS (Alex, unless standardised otherwise) ≤ 0.12, a 50/50 and a difference overlay are shown, and the owner signs off. Numbers alone are not enough. |
+| A8.14 | 6/8 | On a Mac mini and on an iPhone or simulator, after the pack is signed off | HEVC-with-alpha loops play for idle, listening, thinking, speaking, working, success and error. The orb overlay is the thinking/working indicator and follows voice amplitude. Speaking visemes follow TTS timings. Hidden-app pause still holds. |

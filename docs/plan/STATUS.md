@@ -22,7 +22,8 @@ Later the same evening:
 - **Ultra-first** (D19): route Ultra-covered options first; budget on Ultra 5x from December 2026.
 - **Vertex Imagen and Veo** are the default media lane, with in-app previews (D20). Monthly credit coverage is expected from official GDP wording but must be verified in Phase 0.
 - **Keep the AI SDK loop on Cloud Run.** Agent Engine / ADK is not the product runtime or UI (section 4.6).
-- **On-device Muse-like persona** (D21), near-zero runtime cost; design inputs are listed in the plan.
+- **On-device Muse-like persona** (D21), near-zero runtime cost.
+- **Constellation wizard avatar** (D22, 21:59): [AVATAR_SPEC.md](AVATAR_SPEC.md) and [assets/avatar_reference.webp](assets/avatar_reference.webp). Hybrid runtime (pre-rendered loops + live orb). Q10 (rights) is open and blocks shipping the character. A placeholder orb ships first.
 
 ## Files written
 
@@ -30,6 +31,8 @@ Later the same evening:
 |---|---|
 | `REDESIGN_PLAN.md` | The plan |
 | `ULTRA_FIRST.md` | Benefit-to-feature map and unverified items |
+| `AVATAR_SPEC.md` | Constellation wizard: match targets, pipeline, runtime, rights |
+| `assets/avatar_reference.webp` | Owner-supplied hero still (1600×1600) |
 | `CURRENT_STATE_AUDIT.md` | Repo audit at `12d6452` |
 | `BRIDGE_AND_DESKTOP_SPEC.md` | Mac bridge, desktop, iOS, backend, persona |
 | `ACCEPTANCE_TESTS.md` | End-to-end tests with real providers |
@@ -41,4 +44,4 @@ Later the same evening:
 
 ## Blockers
 
-None for the plan. Implementation has not started. Phase 0 still has to confirm credit linkage, live balances, Cloud Run timeout, and one Imagen + one short Veo charge. Persona design inputs are needed before Phase 6 polish, not before Phases 0–5.
+None for the plan. Implementation has not started. Phase 0 still has to confirm credit linkage, live balances, Cloud Run timeout, and one Imagen + one short Veo charge. Q10 (source and rights for the wizard still) is open and blocks shipping the 3D character, not the placeholder orb or Phases 0–5. Q11 (name and voice) is optional.

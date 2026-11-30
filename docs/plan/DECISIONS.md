@@ -1,6 +1,6 @@
 # Decision log
 
-Decisions taken in the redesign plan, with the reason and what was rejected. Each one can be reopened, but an implementer should treat them as settled unless the product owner says otherwise. Owner answers of 30 November 2026, 20:36 (Europe/London) are recorded in [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md); Q4, Q8 and Q9 remain assumed defaults. Later the same evening: Cloud Run as the backend (D1, D18), Ultra-first (D19), Vertex media (D20), and an on-device persona (D21).
+Decisions taken in the redesign plan, with the reason and what was rejected. Each one can be reopened, but an implementer should treat them as settled unless the product owner says otherwise. Owner answers of 30 November 2026, 20:36 (Europe/London) are recorded in [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md); Q4, Q8 and Q9 remain assumed defaults. Later the same evening: Cloud Run as the backend (D1, D18), Ultra-first (D19), Vertex media (D20), an on-device persona (D21), and the constellation wizard as the avatar (D22).
 
 Evidence labels: **code** = read in the repo at `12d6452`; **vendor** = see [research/02-vendor-verification.md](research/02-vendor-verification.md); **machine** = measured on the Mac mini on 30 Nov 2026.
 
@@ -190,8 +190,18 @@ Safeguards, all enforced on the Mac as well as on the server:
 
 ## D21. On-device agent persona (Muse-like), shared by macOS and iOS.
 
-**Decision.** The assistant has a sophisticated animated persona in the native apps: SwiftUI plus Rive (default), or Lottie / Metal, with states idle, listening, thinking, speaking and working, driven by voice amplitude. It lives in the shared multiplatform package. Runtime cost is near zero. Optional Veo clips are only for scripted moments. A Blender / RealityKit 3D character is optional and must meet the 8 GB Mac mini budget. Design inputs from the owner are listed in the plan and are not a blocker for Phases 0–5. The persona is original or clearly licensed; Fab and MetaHuman assets are not used as the product avatar.
+**Decision.** The assistant has a sophisticated animated persona in the native apps: SwiftUI plus Rive (default), or Lottie / Metal, with states idle, listening, thinking, speaking and working, driven by voice amplitude. It lives in the shared multiplatform package. Runtime cost is near zero. Optional Veo clips are only for scripted moments. A Blender / RealityKit 3D character is optional and must meet the 8 GB Mac mini budget. The visual is now the constellation wizard in D22 and [AVATAR_SPEC.md](AVATAR_SPEC.md). A placeholder orb still ships first if the 3D pack is not ready. The persona must be original or clearly licensed (Q10); Fab and MetaHuman assets are not used as the product avatar.
 
 **Why.** Owner, 30 Nov 2026, 20:49 (Europe/London): he asked if a Muse-like look and animation is cheap, and said he can plan something sophisticated.
 
 **Rejected.** Animating the face with real-time Veo or a cloud render. Shipping a heavy Unreal/MetaHuman runtime in the menu-bar app. Making the persona a Google-hosted widget.
+
+## D22. The app avatar is the constellation wizard, matched in 3D to the owner's still.
+
+**Decision.** The native-app persona (D21) is the elderly constellation wizard in the still the owner supplied on 30 Nov 2026, 21:59 (Europe/London), stored at [assets/avatar_reference.webp](assets/avatar_reference.webp). The asset track aims at a **measured pixel-perfect match** of that still (SSIM ≥ 0.90 and LPIPS ≤ 0.12 on the hero frame, plus owner sign-off), then animates it. "**Pixel perfect**" is that contract, not a literal guarantee in motion.
+
+The default **runtime is a hybrid (option c)**: pre-rendered HEVC-with-alpha state loops (idle, listening, thinking, speaking, working, success, error) plus a **realtime orb glow and trail** driven by voice amplitude and used as the thinking / working indicator. A full realtime RealityKit USDZ character is not the first ship, because of the 8 GB Mac mini and iPhone battery. Lip-sync uses ARKit 52 visemes baked from the Blender rig and driven by TTS timings. Modelling is in Blender 5.x, with an optional free image-to-3D block-out on Colab L4; renders are on Colab L4. Veo image-to-video is only for motion concept references. The Phase 6 app ships a **placeholder orb** until the hero frame is signed off. The reference and any derivative stay out of the shipped app until the owner confirms source and rights (Q10). Full detail: [AVATAR_SPEC.md](AVATAR_SPEC.md).
+
+**Why.** Owner, 30 Nov 2026, 21:59 (Europe/London): "put this in the plan for avatar. I want pixel perfect matching 3d animation for it."
+
+**Rejected.** Making a full realtime photoreal USDZ the default. Using Veo as the runtime animation. Using Fab or MetaHuman assets as this avatar. Shipping the character before rights are confirmed.
