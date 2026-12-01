@@ -648,7 +648,20 @@ test("Item 12: generateInfographic renders PNG on Cloud Computer via headless Ch
           return Promise.resolve(
             new Response(
               JSON.stringify({
-                predictions: [{ bytesBase64Encoded: SAMPLE_1X1_PNG_BASE64 }],
+                candidates: [
+                  {
+                    content: {
+                      parts: [
+                        {
+                          inlineData: {
+                            mimeType: "image/png",
+                            data: SAMPLE_1X1_PNG_BASE64,
+                          },
+                        },
+                      ],
+                    },
+                  },
+                ],
               }),
               { status: 200, headers: { "content-type": "application/json" } }
             )
