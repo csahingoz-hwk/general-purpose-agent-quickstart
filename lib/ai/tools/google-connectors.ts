@@ -1,6 +1,7 @@
 import { tool } from "ai";
 import { z } from "zod";
 import {
+  googleReconnectFields,
   invalidateGoogleAccessTokenCache,
   resolveGoogleAccessTokenFromVault,
 } from "@/lib/connectors/google-vault-auth";
@@ -81,6 +82,8 @@ export function createGoogleConnectorTools(opts: GoogleConnectorToolsOptions) {
           status: "reconnect_required" | "setup_required";
           code: string;
           message: string;
+          messageTr?: string;
+          retryable?: false;
         };
         apiError?: unknown;
       }
@@ -100,6 +103,7 @@ export function createGoogleConnectorTools(opts: GoogleConnectorToolsOptions) {
               : "setup_required",
           code: auth.code,
           message: auth.message,
+          ...googleReconnectFields(auth),
         },
       };
     }
@@ -162,6 +166,12 @@ export function createGoogleConnectorTools(opts: GoogleConnectorToolsOptions) {
             connectProvider: "google" as const,
             code: attempt.authError.code,
             message: attempt.authError.message,
+            ...(attempt.authError.retryable === false
+              ? {
+                  messageTr: attempt.authError.messageTr,
+                  retryable: false as const,
+                }
+              : {}),
             messages: [],
           };
         }
@@ -207,6 +217,12 @@ export function createGoogleConnectorTools(opts: GoogleConnectorToolsOptions) {
             connectProvider: "google" as const,
             code: attempt.authError.code,
             message: attempt.authError.message,
+            ...(attempt.authError.retryable === false
+              ? {
+                  messageTr: attempt.authError.messageTr,
+                  retryable: false as const,
+                }
+              : {}),
             files: [],
           };
         }
@@ -278,6 +294,7 @@ export function createGoogleConnectorTools(opts: GoogleConnectorToolsOptions) {
           digest: review.digest,
           riskLevel: review.riskLevel,
           message: auth.message,
+          ...googleReconnectFields(auth),
         };
       }
 
@@ -355,6 +372,7 @@ export function createGoogleConnectorTools(opts: GoogleConnectorToolsOptions) {
           digest: review.digest,
           riskLevel: review.riskLevel,
           message: auth.message,
+          ...googleReconnectFields(auth),
         };
       }
 

@@ -1,4 +1,7 @@
-import { resolveGoogleAccessTokenFromVault } from "@/lib/connectors/google-vault-auth";
+import {
+  googleReconnectFields,
+  resolveGoogleAccessTokenFromVault,
+} from "@/lib/connectors/google-vault-auth";
 import {
   buildGoogleApiError,
   containsRestrictedWorkData,
@@ -109,6 +112,8 @@ export async function readGoogleCalendarEvents(opts: {
       connectProvider?: "google";
       accountConnected?: boolean;
       message: string;
+      messageTr?: string;
+      retryable?: false;
     }
   | { status: "error"; message: string }
 > {
@@ -127,6 +132,7 @@ export async function readGoogleCalendarEvents(opts: {
       connectProvider: "google",
       accountConnected: false,
       message: auth.message,
+      ...googleReconnectFields(auth),
     };
   }
 

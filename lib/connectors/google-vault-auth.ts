@@ -89,13 +89,65 @@ export type ResolvedGoogleAuth =
         | "connector_secret_missing"
         | "oauth_refresh_failed";
       message: string;
+      /** Turkish copy, set when the owner must reconnect Google. */
+      messageTr?: string;
+      /** false: no retry can fix it (Google answered `invalid_grant`). */
+      retryable?: boolean;
       oauthClientProjectNumber?: string;
     };
+
+/** Shown (once per tool result) when Google revoked or expired the grant. */
+export const GOOGLE_RECONNECT_MESSAGE =
+  "Google needs reconnecting — open Setup and tap Reconnect Google.";
+export const GOOGLE_RECONNECT_MESSAGE_TR =
+  "Google bağlantısının yenilenmesi gerekiyor — Ayarlar'da Google'ı yeniden bağla'ya dokun.";
 
 const refreshedTokenCache = new Map<
   string,
   { digest: string; accessToken: string; expiresAtMs: number }
 >();
+
+/**
+ * Refresh tokens Google rejected with `invalid_grant` (digest of user +
+ * token + client). A dead grant stays dead until the owner reconnects (new
+ * token, new digest), so later calls answer at once: no repeated token
+ * requests and one log line instead of one per tool call.
+ */
+const deadGrantDigests = new Set<string>();
+const DEAD_GRANT_CACHE_MAX = 200;
+
+function rememberDeadGrant(digest: string): void {
+  if (deadGrantDigests.size >= DEAD_GRANT_CACHE_MAX) {
+    const oldest = deadGrantDigests.values().next().value;
+    if (oldest !== undefined) {
+      deadGrantDigests.delete(oldest);
+    }
+  }
+  deadGrantDigests.add(digest);
+}
+
+/**
+ * Extra tool-result fields when the owner must reconnect Google: Turkish
+ * copy and `retryable: false`, so the agent loop's circuit breaker switches
+ * the tool off instead of letting the model retry.
+ */
+export function googleReconnectFields(auth: ResolvedGoogleAuth): {
+  messageTr?: string;
+  retryable?: false;
+} {
+  if (auth.ok || auth.retryable !== false) {
+    return {};
+  }
+  return {
+    ...(auth.messageTr ? { messageTr: auth.messageTr } : {}),
+    retryable: false,
+  };
+}
+
+/** Test hook. */
+export function clearGoogleDeadGrantCache(): void {
+  deadGrantDigests.clear();
+}
 
 export function invalidateGoogleAccessTokenCache(userId: string): void {
   refreshedTokenCache.delete(userId);
@@ -218,6 +270,18 @@ async function resolveGoogleAccessTokenFromVaultInner(opts: {
         }
       }
 
+      const reconnectRequired = {
+        ok: false as const,
+        code: "oauth_refresh_failed" as const,
+        message: GOOGLE_RECONNECT_MESSAGE,
+        messageTr: GOOGLE_RECONNECT_MESSAGE_TR,
+        retryable: false,
+        ...projectSpread,
+      };
+      if (deadGrantDigests.has(digest)) {
+        return reconnectRequired;
+      }
+
       const body = new URLSearchParams({
         grant_type: "refresh_token",
         refresh_token: trimmedRefresh,
@@ -253,6 +317,10 @@ async function resolveGoogleAccessTokenFromVaultInner(opts: {
           oauthError,
           oauthClientProjectNumber,
         });
+        if (oauthError === "invalid_grant") {
+          rememberDeadGrant(digest);
+          return reconnectRequired;
+        }
         return {
           ok: false,
           code: "oauth_refresh_failed",
