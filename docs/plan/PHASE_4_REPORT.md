@@ -105,3 +105,20 @@ PGLITE_PORT=54339 node <pglite socket server> &  PGLITE_PORT=54339 pnpm exec tsx
 pnpm exec tsx scripts/acceptance/phase4-screens.ts
 cd /tmp/sdk7-pg && node server.mjs &   # then: pnpm test:sdk7-integration; SDK7_PROVIDER=copilot-fallback pnpm test:sdk7-integration
 ```
+
+## iOS crash fix (`/` after sign-in, Safari and Home Screen app)
+
+**Symptom.** On the owner's iPhone (Mobile Safari and the Home Screen web app) `/` showed for a few seconds after Google sign-in, then Safari reported "A problem repeatedly occurred". The server saw `/api/voice/transcribe` GET twice; that request has no focus revalidation and a 5-minute dedupe, so the page loaded twice: it crashed, Safari reloaded it, and it crashed again.
+
+**Cause found.** `components/chat/artifact.tsx` called `useWindowSize()` from usehooks-ts. Its default (`initializeWithValue: true`) reads `window.innerWidth` during the first client render. The server has no window, so it rendered the desktop placeholder `<div data-testid="artifact">`. A phone's first render returned `null` instead. In WebKit, React treated this as a hydration failure (#418), dropped the streamed server HTML of the whole chat shell and rendered it again on the client: greeting, animated mascot, composer, model picker and every hook and request under them. This happened on 14 of 16 cold loads in WebKit (EN/TR, Safari and standalone modes). It never happened in Chromium. `origin/main` has the same call and fails the same way in WebKit, so this is an existing defect, not one added in Phases 1–4.
+
+**Fix.** Both `useWindowSize` callers (`Artifact`, `MultimodalInput`) now pass `{ initializeWithValue: false }`. The first client render now matches the server, and the real size arrives in the hook's layout effect right after hydration. Regression test: `tests/security/ios-home-hydration.test.ts`. It checks that every `useWindowSize()` call in app/components/hooks/artifacts is hydration-safe and that the Artifact placeholder branch stays in place. It also shows, with a simulated browser window, that the default renders the phone branch on the first render while the fixed call renders the server markup.
+
+**Soak** (`scripts/acceptance/ios-home-soak.ts`; Playwright WebKit iPhone 15 Pro and Chromium Pixel 7; Safari and standalone modes, where standalone means `navigator.standalone`, `display-mode: standalone` and a full-screen viewport; EN/TR; 4 cold loads plus a 60 s idle soak per run; empty and realistic datasets, the realistic one being 60 chats with long TR/EN messages, 12 HTML documents, 4 pending approvals and 3 routines):
+
+| | WebKit hydration failures | Chromium hydration failures | Idle 60 s (both engines, before and after) |
+|---|---|---|---|
+| Before (c399051) | 14/16 empty, 7/8 realistic | 0/16 | React commits ≤ 9 after settle, DOM 212 flat, JS heap 13 MB flat (Chromium), ≤ 2 requests per path, 0 long tasks in WebKit |
+| After | 0/16 empty, 0/8 realistic | 0/16 | same bounds, 0 page errors |
+
+**What I could not reproduce.** None of these environments showed a runaway on `/`: headless WebKit, Chromium with CDP heap, the iOS 27.2 simulator's real Mobile Safari in EN and TR (WebContent settled near 60 MB over 2 min), slow `/api/models`/`/api/approvals`, cookies and localStorage left over from earlier builds, focus/visibility/resize events, standalone emulation, or the realistic dataset. That includes render loops, polling storms, and DOM or heap growth. The site has no service worker. The manifest is the same as on `main`, and no code branches on standalone mode. Voice only creates MediaRecorder or AudioContext on a tap. The hydration failure above is the only defect I found on `/` in WebKit. It throws away and rebuilds the whole shell on every cold load, which is the most likely way to go over a real device's memory budget. Because `main` has the same failure, confirm on the owner's iPhone with the redeployed preview. If it still crashes, capture a Safari Web Inspector timeline/memory recording from a Mac.

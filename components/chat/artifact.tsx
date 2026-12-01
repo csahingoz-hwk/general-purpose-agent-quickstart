@@ -266,7 +266,15 @@ function PureArtifact({
       ? currentVersionIndex === documents.length - 1
       : true;
 
-  const { width: windowWidth, height: windowHeight } = useWindowSize();
+  // Hydration-safe: the server has no window, so the first client render must
+  // not read one either. With the default (initializeWithValue: true) a phone
+  // rendered `null` here while the server HTML had the desktop placeholder,
+  // and WebKit threw the whole streamed chat shell away and re-rendered it
+  // (React #418) on every cold load of `/`. The real size arrives in a layout
+  // effect right after hydration.
+  const { width: windowWidth, height: windowHeight } = useWindowSize({
+    initializeWithValue: false,
+  });
   const isMobile = windowWidth ? windowWidth < 768 : false;
 
   const artifactDefinition = artifactDefinitions.find(

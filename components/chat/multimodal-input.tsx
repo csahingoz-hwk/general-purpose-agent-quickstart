@@ -107,7 +107,8 @@ function PureMultimodalInput({
   const voiceReadiness = useVoiceReadiness();
   const { setTheme, resolvedTheme } = useTheme();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const { width } = useWindowSize();
+  // Same server/client first render (see Artifact); set after hydration.
+  const { width } = useWindowSize({ initializeWithValue: false });
   const hasAutoFocused = useRef(false);
   useEffect(() => {
     if (!hasAutoFocused.current && width) {
