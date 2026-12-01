@@ -91,13 +91,36 @@ export async function PATCH(
         });
         return Response.json({ task: committed.task, committed });
       }
-      const executed = await executeApprovedTask({
+      // Phase 4: answer the task's `Approval` row (first answer wins across
+      // the web, the inbox and Telegram), then continue the task.
+      const { answerApprovalInProduction, taskApprovalIdInProduction } =
+        await import("@/lib/safety/approval-runtime");
+      const approvalId = await taskApprovalIdInProduction(existing);
+      if (!approvalId) {
+        const executed = await executeApprovedTask({
+          userId: session.user.id,
+          taskId: id,
+          store,
+          decision: body.action === "deny" ? "denied" : "approved",
+        });
+        return Response.json({ task: executed });
+      }
+      const answered = await answerApprovalInProduction({
         userId: session.user.id,
-        taskId: id,
-        store,
+        approvalId,
         decision: body.action === "deny" ? "denied" : "approved",
+        via: "web",
       });
-      return Response.json({ task: executed });
+      if (!answered.ok) {
+        return Response.json(
+          { error: answered.reason, approval: answered.approval },
+          { status: 409 }
+        );
+      }
+      return Response.json({
+        task: answered.task,
+        approval: answered.approval,
+      });
     }
 
     const cancelled = await store.cancelTask({ userId: session.user.id, id });

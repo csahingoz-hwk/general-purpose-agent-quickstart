@@ -32,6 +32,7 @@ import {
   type PrivateFileStore,
 } from "@/lib/files/store";
 import { reviewActionRisk } from "@/lib/safety/action-review";
+import { currentApprovedAction } from "@/lib/safety/approved-context";
 
 export function createCloudComputerTools(opts: {
   userId: string;
@@ -108,7 +109,14 @@ export function createCloudComputerTools(opts: {
         }
       }
 
-      if (decision.tier === "needs_approval" || hasUntrustedContext) {
+      // The approval pipeline already asked and the owner approved this exact
+      // command (consumed Approval, digest-bound): run it.
+      const pipelineApproved =
+        currentApprovedAction()?.toolName === "cloudExec";
+      if (
+        (decision.tier === "needs_approval" || hasUntrustedContext) &&
+        !pipelineApproved
+      ) {
         const review = reviewActionRisk({
           toolName: "cloudExec",
           input: { command, cwd },

@@ -112,6 +112,8 @@ export async function executeApprovedTask(opts: {
   store?: BackgroundTaskStore;
   decision?: "approved" | "denied";
   locale?: UiLocale;
+  approvalId?: string;
+  note?: "expired";
 }): Promise<BackgroundTaskRecord | null> {
   const store = resolveTaskStore(opts.store) as DurableTaskStore;
   if (typeof store.resumeAfterApproval !== "function") {
@@ -123,6 +125,8 @@ export async function executeApprovedTask(opts: {
     taskId: opts.taskId,
     decision: opts.decision ?? "approved",
     locale: opts.locale,
+    approvalId: opts.approvalId,
+    note: opts.note,
   });
   if (!decided || decided.status !== "queued") {
     return decided;

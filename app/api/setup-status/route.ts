@@ -413,6 +413,7 @@ export async function GET(request: Request) {
         googleEnableApiUrl: googleServiceDisabled?.enableApiUrl ?? null,
         githubConnected,
         githubOAuthReady,
+        connectorSendsEnabled: process.env.CONNECTOR_SENDS_ENABLED === "true",
         billing: gcpBilling
           ? {
               reachable: gcpBilling.reachable,

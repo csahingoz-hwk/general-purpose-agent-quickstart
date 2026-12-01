@@ -160,6 +160,16 @@ export interface DurableTaskStore extends BackgroundTaskStore {
     checkpoint: unknown;
     stepMessage: string;
   }) => Promise<BackgroundTaskRecord | null>;
+  /**
+   * Phase 4 "Edit" on a paused task's approval: replace the checkpoint while
+   * the task stays `awaiting_approval` (the edited call needs a new approval).
+   */
+  updatePausedCheckpoint?: (opts: {
+    userId: string;
+    id: string;
+    checkpoint: unknown;
+    stepMessage: string;
+  }) => Promise<BackgroundTaskRecord | null>;
   /** Queued tasks and running tasks whose lease expired (crash / redeploy). */
   listRunnable: (opts: {
     now?: Date;
@@ -411,6 +421,23 @@ export function createInMemoryTaskStore(): DurableTaskStore {
         steps: appendStep(found.steps, stepMessage, stamp(now)),
         leaseOwner: retryAt ? "backoff" : null,
         leaseUntil: retryAt ? retryAt.toISOString() : null,
+      };
+      tasks.set(id, updated);
+      return Promise.resolve(cloneTask(updated));
+    },
+    updatePausedCheckpoint({ userId, id, checkpoint, stepMessage }) {
+      const found = tasks.get(id);
+      if (
+        !found ||
+        found.userId !== userId ||
+        found.status !== "awaiting_approval"
+      ) {
+        return Promise.resolve(null);
+      }
+      const updated: BackgroundTaskRecord = {
+        ...found,
+        checkpoint: structuredClone(checkpoint),
+        steps: appendStep(found.steps, stepMessage, stamp()),
       };
       tasks.set(id, updated);
       return Promise.resolve(cloneTask(updated));
@@ -762,6 +789,21 @@ export function createPostgresTaskStore(): DurableTaskStore {
             "leaseOwner" = ${retryAt ? "backoff" : null},
             "leaseUntil" = ${retryAt ? retryAt.toISOString() : null}
           WHERE "id" = ${id} AND "leaseOwner" = ${owner}
+          RETURNING *
+        `;
+        return row ? mapRow(row) : null;
+      });
+    },
+    updatePausedCheckpoint({ userId, id, checkpoint, stepMessage }) {
+      return guard(async () => {
+        const sql = await readySql();
+        const at = new Date().toISOString();
+        const [row] = await sql`
+          UPDATE "BackgroundTask"
+          SET
+            "checkpoint" = ${sql.json(asJson(checkpoint))},
+            "steps" = ${appendStepSql(sql, stepMessage, at)}
+          WHERE "id" = ${id} AND "userId" = ${userId} AND "status" = 'awaiting_approval'
           RETURNING *
         `;
         return row ? mapRow(row) : null;

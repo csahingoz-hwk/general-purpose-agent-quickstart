@@ -1,5 +1,5 @@
 import path from "node:path";
-import { computeActionDigest } from "@/lib/safety/action-review";
+import { computeActionDigest } from "@/lib/safety/digest";
 import type {
   BackgroundTaskRecord,
   BackgroundTaskStore,

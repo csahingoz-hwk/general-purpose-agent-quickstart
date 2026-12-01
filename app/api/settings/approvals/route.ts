@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { auth } from "@/app/(auth)/auth";
-import { resolveApprovalPreferencesStore } from "@/lib/safety/approval-preferences";
+import { requireOwnerSession } from "@/lib/auth/require-owner";
+import {
+  normalizeRuleDecision,
+  normalizeRuleScope,
+  RuleRejectedError,
+  resolveApprovalPreferencesStore,
+} from "@/lib/safety/approval-preferences";
 
 const updateSettingsSchema = z.object({
   approvalMode: z.enum(["ask_every_time", "draft_without_asking"]).optional(),
@@ -10,24 +15,31 @@ const updateSettingsSchema = z.object({
 
 const upsertRuleSchema = z.object({
   toolName: z.string().trim().min(2).max(80),
-  decision: z.enum(["always_allow", "never_allow"]),
+  scope: z.enum(["tool", "class"]).optional(),
+  // Old clients still send always_allow / never_allow: mapped below.
+  decision: z.enum([
+    "allow_automatically",
+    "ask_first",
+    "always_allow",
+    "never_allow",
+  ]),
 });
 
 export async function GET() {
-  const session = await auth();
-  if (!session?.user?.id || session.user.type === "guest") {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const owner = await requireOwnerSession();
+  if (!owner.ok) {
+    return owner.response;
   }
-
+  const { userId } = owner;
   const store = resolveApprovalPreferencesStore();
   const [settings, rules] = await Promise.all([
-    store.getSettings(session.user.id).catch(() => ({
-      userId: session.user.id,
+    store.getSettings(userId).catch(() => ({
+      userId,
       approvalMode: "ask_every_time" as const,
       uiLocale: "auto" as const,
       updatedAt: new Date(0).toISOString(),
     })),
-    store.listToolRules(session.user.id).catch(() => []),
+    store.listToolRules(userId).catch(() => []),
   ]);
 
   return NextResponse.json(
@@ -41,9 +53,9 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
-  const session = await auth();
-  if (!session?.user?.id || session.user.type === "guest") {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const owner = await requireOwnerSession();
+  if (!owner.ok) {
+    return owner.response;
   }
 
   let parsed: z.infer<typeof updateSettingsSchema>;
@@ -55,7 +67,7 @@ export async function PUT(request: Request) {
 
   const store = resolveApprovalPreferencesStore();
   const updated = await store.updateSettings({
-    userId: session.user.id,
+    userId: owner.userId,
     approvalMode: parsed.approvalMode,
     uiLocale: parsed.uiLocale,
   });
@@ -66,10 +78,15 @@ export async function PUT(request: Request) {
   });
 }
 
+/**
+ * Create or change one rule. 400 for "Allow automatically" on any hard-floor
+ * class — send, destructive, purchase, install, credential (A4.5) — and for
+ * a 21st rule of the same kind (A4.6).
+ */
 export async function POST(request: Request) {
-  const session = await auth();
-  if (!session?.user?.id || session.user.type === "guest") {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const owner = await requireOwnerSession();
+  if (!owner.ok) {
+    return owner.response;
   }
 
   let parsed: z.infer<typeof upsertRuleSchema>;
@@ -78,21 +95,35 @@ export async function POST(request: Request) {
   } catch {
     return NextResponse.json({ error: "Invalid rule" }, { status: 400 });
   }
+  const decision = normalizeRuleDecision(parsed.decision);
+  if (!decision) {
+    return NextResponse.json({ error: "Invalid rule" }, { status: 400 });
+  }
 
   const store = resolveApprovalPreferencesStore();
-  const rule = await store.setToolRule({
-    userId: session.user.id,
-    toolName: parsed.toolName,
-    decision: parsed.decision,
-  });
-
-  return NextResponse.json({ rule }, { status: 201 });
+  try {
+    const rule = await store.setToolRule({
+      userId: owner.userId,
+      toolName: parsed.toolName,
+      scope: normalizeRuleScope(parsed.scope),
+      decision,
+    });
+    return NextResponse.json({ rule }, { status: 201 });
+  } catch (err) {
+    if (err instanceof RuleRejectedError) {
+      return NextResponse.json(
+        { error: err.message, code: err.code },
+        { status: 400 }
+      );
+    }
+    throw err;
+  }
 }
 
 export async function DELETE(request: Request) {
-  const session = await auth();
-  if (!session?.user?.id || session.user.type === "guest") {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const owner = await requireOwnerSession();
+  if (!owner.ok) {
+    return owner.response;
   }
 
   const { searchParams } = new URL(request.url);
@@ -100,11 +131,13 @@ export async function DELETE(request: Request) {
   if (!toolName) {
     return NextResponse.json({ error: "toolName required" }, { status: 400 });
   }
+  const scopeParam = searchParams.get("scope");
 
   const store = resolveApprovalPreferencesStore();
   const deleted = await store.deleteToolRule({
-    userId: session.user.id,
+    userId: owner.userId,
     toolName,
+    ...(scopeParam ? { scope: normalizeRuleScope(scopeParam) } : {}),
   });
 
   return NextResponse.json({ deleted, toolName });

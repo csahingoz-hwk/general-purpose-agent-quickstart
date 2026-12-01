@@ -2,6 +2,10 @@ import { createHash } from "node:crypto";
 import { isOwnerEmail } from "@/lib/access-policy";
 import { extractGoogleClientProjectNumber as parseClientProjectNumber } from "@/lib/connectors/card-state";
 import {
+  resolveVaultUseLog,
+  type VaultUseLogStore,
+} from "@/lib/vault/secret-use";
+import {
   createPostgresVaultStore,
   type SecretVaultStore,
   VaultError,
@@ -19,9 +23,28 @@ export const GOOGLE_VAULT_SECRET_NAMES = {
   clientSecret: "GOOGLE_CONNECTOR_CLIENT_SECRET",
 } as const;
 
-export const OWNER_GOOGLE_TEST_USER_EMAILS = [
-  "csahingoz@gmail.com",
-  "hawkeyedlion.wos@gmail.com",
+/**
+ * Extra Google accounts (OAuth "test users") the signed-in owner may link as
+ * the connector account, besides APP_OWNER_EMAIL. Configuration, not code:
+ * `GOOGLE_CONNECTOR_TEST_USER_EMAILS` = comma-separated addresses.
+ */
+export function ownerGoogleTestUserEmails(
+  env: Record<string, string | undefined> = process.env
+): string[] {
+  return (env.GOOGLE_CONNECTOR_TEST_USER_EMAILS ?? "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
+}
+
+/**
+ * Phase 4: wider scopes for sends the owner approves (Gmail send, Calendar
+ * invitations, Drive trash). Requested only by "Reconnect for sending".
+ */
+export const GOOGLE_SEND_SCOPES = [
+  "https://www.googleapis.com/auth/gmail.send",
+  "https://www.googleapis.com/auth/calendar.events",
+  "https://www.googleapis.com/auth/drive",
 ] as const;
 
 export const GOOGLE_WORKSPACE_CONNECT_SCOPE = [
@@ -37,8 +60,8 @@ export const GOOGLE_WORKSPACE_CONNECT_SCOPE = [
 
 /**
  * Allows an already-authenticated owner session to link Google Workspace tokens
- * from either the configured APP_OWNER_EMAIL or the owner's explicit OAuth test
- * accounts (`csahingoz@gmail.com` and `hawkeyedlion.wos@gmail.com`).
+ * from either the configured APP_OWNER_EMAIL or one of the configured OAuth
+ * test accounts (`GOOGLE_CONNECTOR_TEST_USER_EMAILS`).
  * Initial app `/login` continues to require `isOwnerEmail` strictly.
  */
 export function isAllowedOwnerGoogleConnectorEmail(email: unknown): boolean {
@@ -49,9 +72,7 @@ export function isAllowedOwnerGoogleConnectorEmail(email: unknown): boolean {
     return false;
   }
   const normalized = email.trim().toLowerCase();
-  return (OWNER_GOOGLE_TEST_USER_EMAILS as readonly string[]).includes(
-    normalized
-  );
+  return ownerGoogleTestUserEmails().includes(normalized);
 }
 
 export type ResolvedGoogleAuth =
@@ -107,6 +128,31 @@ export function hasStoredGoogleConnection(
 }
 
 export async function resolveGoogleAccessTokenFromVault(opts: {
+  userId: string;
+  vaultStore?: SecretVaultStore;
+  fetchImpl?: typeof fetch;
+  forceRefresh?: boolean;
+  /** Phase 4: the tool using the token (one VaultUseLog row per use). */
+  tool?: string;
+  useLog?: VaultUseLogStore;
+}): Promise<ResolvedGoogleAuth> {
+  const resolved = await resolveGoogleAccessTokenFromVaultInner(opts);
+  if (resolved.ok && opts.tool) {
+    await resolveVaultUseLog(opts.useLog)
+      .record({
+        userId: opts.userId,
+        secretName:
+          resolved.source === "vault_refresh_token"
+            ? GOOGLE_VAULT_SECRET_NAMES.refreshToken
+            : GOOGLE_VAULT_SECRET_NAMES.accessToken,
+        tool: opts.tool,
+      })
+      .catch(() => undefined);
+  }
+  return resolved;
+}
+
+async function resolveGoogleAccessTokenFromVaultInner(opts: {
   userId: string;
   vaultStore?: SecretVaultStore;
   fetchImpl?: typeof fetch;

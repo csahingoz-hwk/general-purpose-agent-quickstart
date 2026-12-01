@@ -20,11 +20,23 @@ export type TaskCheckpoint = {
   toolSteps: number;
   slices: number;
   approvals: Record<string, "approved" | "denied">;
+  /**
+   * Phase 4: the `Approval` row behind each asked tool call. An "approved"
+   * decision runs the call only by consuming this row with a matching
+   * digest (lib/safety/approvals.ts).
+   */
+  approvalIds?: Record<string, string>;
+  /** Why a call was refused/denied (expired, edited, denied elsewhere). */
+  approvalNotes?: Record<string, string>;
   awaitingApproval: {
     toolCallId: string;
     toolName: string;
     inputPreview: string;
+    /** The pending `Approval` row (Phase 4). Absent: a pre-start pause. */
+    approvalId?: string;
   } | null;
+  /** Pre-start pause (delegateTask on risky input): its `Approval` row. */
+  startApprovalId?: string;
   consecutiveTransientErrors: number;
   /** Owner approved the whole task before it started (delegate pause). */
   preApproved?: boolean;
@@ -57,6 +69,8 @@ export function readCheckpoint(value: unknown, prompt: string): TaskCheckpoint {
       ...initialCheckpoint(prompt),
       ...cp,
       approvals: { ...(cp.approvals ?? {}) },
+      approvalIds: { ...(cp.approvalIds ?? {}) },
+      approvalNotes: { ...(cp.approvalNotes ?? {}) },
       messages: cp.messages.length
         ? cp.messages
         : initialCheckpoint(prompt).messages,

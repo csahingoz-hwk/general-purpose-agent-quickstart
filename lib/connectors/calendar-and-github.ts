@@ -5,6 +5,12 @@ import {
 } from "@/lib/connectors/google-workspace";
 import { fenceUntrustedContent } from "@/lib/safety/untrusted-content";
 import {
+  scrubSecret,
+  VaultSecretMissingError,
+  type VaultUseLogStore,
+  withVaultSecret,
+} from "@/lib/vault/secret-use";
+import {
   createPostgresVaultStore,
   type SecretVaultStore,
   VaultError,
@@ -290,27 +296,58 @@ export async function createGoogleCalendarDraftEvent(opts: {
   };
 }
 
-async function resolveGithubPatFromVault(
-  userId: string,
-  vaultStore?: SecretVaultStore
-): Promise<string | null> {
-  if (!vaultStore && process.env.GITHUB_CONNECTOR_PAT?.trim()) {
-    return process.env.GITHUB_CONNECTOR_PAT.trim();
+/**
+ * Run `fn` with the GitHub token, substituted at the call boundary. Vault
+ * tokens go through `withVaultSecret` (one VaultUseLog row, value scrubbed
+ * from the result); the implementer's env token is scrubbed the same way.
+ * Returns null when no token is configured.
+ */
+export async function withGithubPat<T>(
+  opts: {
+    userId: string;
+    vaultStore?: SecretVaultStore;
+    useLog?: VaultUseLogStore;
+    tool: string;
+  },
+  fn: (pat: string) => Promise<T>
+): Promise<T | null> {
+  const envPat = process.env.GITHUB_CONNECTOR_PAT?.trim();
+  if (!opts.vaultStore && envPat) {
+    return scrubSecret(await fn(envPat), envPat, GITHUB_VAULT_SECRET_NAME);
   }
-  const store = vaultStore ?? createPostgresVaultStore();
+  const store = opts.vaultStore ?? createPostgresVaultStore();
   try {
-    const token = await store.resolveSecret({
-      userId,
-      name: GITHUB_VAULT_SECRET_NAME,
-    });
-    return token?.trim() || null;
+    return await withVaultSecret(
+      {
+        vault: store,
+        useLog: opts.useLog,
+        userId: opts.userId,
+        name: GITHUB_VAULT_SECRET_NAME,
+        tool: opts.tool,
+      },
+      (pat) => fn(pat.trim())
+    );
   } catch (err) {
-    if (err instanceof VaultError) {
+    if (err instanceof VaultError || err instanceof VaultSecretMissingError) {
       return null;
     }
     throw err;
   }
 }
+
+type GithubPullRequestsResult =
+  | {
+      status: "ok";
+      items: Array<{
+        number: number;
+        title: string;
+        state: string;
+        fencedBody: string;
+        suspicious: boolean;
+      }>;
+    }
+  | { status: "setup_required"; message: string }
+  | { status: "error"; message: string };
 
 export async function readGithubPullRequests(opts: {
   userId: string;
@@ -318,6 +355,40 @@ export async function readGithubPullRequests(opts: {
   repo: string;
   maxResults?: number;
   vaultStore?: SecretVaultStore;
+  useLog?: VaultUseLogStore;
+  fetchImpl?: typeof fetch;
+}): Promise<GithubPullRequestsResult> {
+  if (
+    !/^[a-zA-Z0-9_.-]+$/.test(opts.owner) ||
+    !/^[a-zA-Z0-9_.-]+$/.test(opts.repo)
+  ) {
+    return {
+      status: "error",
+      message: "Invalid GitHub owner or repository name.",
+    };
+  }
+  const result = await withGithubPat(
+    {
+      userId: opts.userId,
+      vaultStore: opts.vaultStore,
+      useLog: opts.useLog,
+      tool: "githubReadPullRequests",
+    },
+    (pat) => readGithubPullRequestsWithPat({ ...opts, pat })
+  );
+  return (
+    result ?? {
+      status: "setup_required",
+      message: `Connect GitHub (${GITHUB_VAULT_SECRET_NAME}) to read pull requests.`,
+    }
+  );
+}
+
+async function readGithubPullRequestsWithPat(opts: {
+  pat: string;
+  owner: string;
+  repo: string;
+  maxResults?: number;
   fetchImpl?: typeof fetch;
 }): Promise<
   | {
@@ -343,14 +414,7 @@ export async function readGithubPullRequests(opts: {
     };
   }
 
-  const pat = await resolveGithubPatFromVault(opts.userId, opts.vaultStore);
-  if (!pat) {
-    return {
-      status: "setup_required",
-      message: `Save ${GITHUB_VAULT_SECRET_NAME} (read/PR-scoped token) in Secret Vault to read GitHub pull requests.`,
-    };
-  }
-
+  const pat = opts.pat;
   const fetchFn = opts.fetchImpl ?? fetch;
   const maxResults = Math.min(Math.max(1, opts.maxResults ?? 5), 10);
   const url = `https://api.github.com/repos/${opts.owner}/${opts.repo}/pulls?state=open&per_page=${maxResults}`;
@@ -403,6 +467,11 @@ export async function readGithubPullRequests(opts: {
   return { status: "ok", items };
 }
 
+type GithubDraftReviewResult =
+  | { status: "pending_review_draft_created"; reviewId: string }
+  | { status: "approved_dry_run_draft"; note: string }
+  | { status: "error"; message: string };
+
 export async function createGithubPendingDraftReview(opts: {
   userId: string;
   owner: string;
@@ -410,12 +479,43 @@ export async function createGithubPendingDraftReview(opts: {
   pullNumber: number;
   body: string;
   vaultStore?: SecretVaultStore;
+  useLog?: VaultUseLogStore;
   fetchImpl?: typeof fetch;
-}): Promise<
-  | { status: "pending_review_draft_created"; reviewId: string }
-  | { status: "approved_dry_run_draft"; note: string }
-  | { status: "error"; message: string }
-> {
+}): Promise<GithubDraftReviewResult> {
+  if (
+    !/^[a-zA-Z0-9_.-]+$/.test(opts.owner) ||
+    !/^[a-zA-Z0-9_.-]+$/.test(opts.repo)
+  ) {
+    return {
+      status: "error",
+      message: "Invalid GitHub owner or repository name.",
+    };
+  }
+  const result = await withGithubPat(
+    {
+      userId: opts.userId,
+      vaultStore: opts.vaultStore,
+      useLog: opts.useLog,
+      tool: "githubCreateDraftReview",
+    },
+    (pat) => createGithubPendingDraftReviewWithPat({ ...opts, pat })
+  );
+  return (
+    result ?? {
+      status: "approved_dry_run_draft",
+      note: "Approved in dry-run mode (connect GitHub to save PENDING draft PR reviews on GitHub).",
+    }
+  );
+}
+
+async function createGithubPendingDraftReviewWithPat(opts: {
+  pat: string;
+  owner: string;
+  repo: string;
+  pullNumber: number;
+  body: string;
+  fetchImpl?: typeof fetch;
+}): Promise<GithubDraftReviewResult> {
   if (
     !/^[a-zA-Z0-9_.-]+$/.test(opts.owner) ||
     !/^[a-zA-Z0-9_.-]+$/.test(opts.repo)
@@ -426,14 +526,7 @@ export async function createGithubPendingDraftReview(opts: {
     };
   }
 
-  const pat = await resolveGithubPatFromVault(opts.userId, opts.vaultStore);
-  if (!pat) {
-    return {
-      status: "approved_dry_run_draft",
-      note: `Approved in dry-run mode (save ${GITHUB_VAULT_SECRET_NAME} in Secret Vault to save PENDING draft PR reviews on GitHub).`,
-    };
-  }
-
+  const pat = opts.pat;
   const fetchFn = opts.fetchImpl ?? fetch;
   const url = `https://api.github.com/repos/${opts.owner}/${opts.repo}/pulls/${opts.pullNumber}/reviews`;
   assertSafeCalendarOrGithubRequest("POST", url);

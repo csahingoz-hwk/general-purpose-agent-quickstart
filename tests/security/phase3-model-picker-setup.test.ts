@@ -269,7 +269,11 @@ test("persistence: request schema carries selectedEffort; Chat stores model/effo
     );
   }
   const journal = JSON.parse(read("lib/db/migrations/meta/_journal.json"));
-  assert.equal(journal.entries.at(-1).tag, "0010_phase3_chat_model");
+  assert.ok(
+    journal.entries.some(
+      (e: { tag: string }) => e.tag === "0010_phase3_chat_model"
+    )
+  );
 
   // Server: saved on the first turn and when switched mid-chat.
   const route = read("app/(chat)/api/chat/route.ts");
@@ -457,6 +461,8 @@ test("Setup hub: five sections with the planned rows; Connect buttons for Gmail/
     "gmail",
     "calendar",
     "drive",
+    // Phase 4: "Reconnect for sending" (wider Google scopes, owner consent).
+    "google_send",
     "github",
   ]);
   assert.deepEqual(ids("set_up_for_you"), [
@@ -479,6 +485,7 @@ test("Setup hub: five sections with the planned rows; Connect buttons for Gmail/
     "connect_google",
     "connect_google",
     "connect_google",
+    "link",
     "connect_github",
   ]);
   for (const row of sections.find((s) => s.id === "set_up_for_you")?.rows ??

@@ -18,6 +18,13 @@ export type TickDeps = {
   sleepIdleSessions: (now: Date) => Promise<number>;
   listRunnable: (now: Date) => Promise<BackgroundTaskRecord[]>;
   dispatch: (task: BackgroundTaskRecord) => Promise<DispatchResult>;
+  /**
+   * Phase 4: pending approvals past their 30-minute window → `expired`; the
+   * waiting task gets a note and continues without the action. Idempotent.
+   */
+  expireApprovals?: (
+    now: Date
+  ) => Promise<{ expired: number; tasksNoted: number }>;
   now?: () => Date;
   phaseTimeoutMs?: number;
 };
@@ -28,6 +35,7 @@ export type TickSummary = {
   sleptSessions: number;
   dispatched: number;
   leftForTick: number;
+  expiredApprovals: number;
   errors: string[];
   durationMs: number;
 };
@@ -79,6 +87,17 @@ export async function runTick(deps: TickDeps): Promise<TickSummary> {
     eventTasks += polled?.enqueuedTasks.length ?? 0;
   }
 
+  // Expire before dispatch, so a task noted here is dispatched this tick.
+  const expireApprovals = deps.expireApprovals;
+  const expiry = expireApprovals
+    ? await timeboxed(
+        "expire_approvals",
+        ms,
+        () => expireApprovals(now),
+        errors
+      )
+    : null;
+
   const slept =
     (await timeboxed(
       "sleep_idle",
@@ -112,6 +131,7 @@ export async function runTick(deps: TickDeps): Promise<TickSummary> {
     sleptSessions: slept,
     dispatched,
     leftForTick,
+    expiredApprovals: expiry?.expired ?? 0,
     errors,
     durationMs: Date.now() - started,
   };

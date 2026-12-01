@@ -1,5 +1,7 @@
 import { type ToolSet, tool } from "ai";
 import { z } from "zod";
+import { isConnectorSendsEnabled } from "@/lib/ai/context/select-tools";
+import { createSendTools } from "@/lib/ai/tools/send-actions";
 import {
   buildCoreSharedTools,
   LONDON_FALLBACK_HOME,
@@ -145,6 +147,17 @@ export function buildTaskToolSet(opts: {
     if (!TASK_EXCLUDED_TOOLS.has(name)) {
       tools[name] = t;
     }
+  }
+  // Phase 4 real sends (hard floor): the task pauses on an Approval row.
+  if (isConnectorSendsEnabled()) {
+    Object.assign(
+      tools,
+      createSendTools({
+        userId: task.userId,
+        vaultStore: opts.vaultStore,
+        fetchImpl: opts.fetchImpl,
+      })
+    );
   }
   if (opts.createSubtask && !task.parentTaskId) {
     tools.delegateSubtask = createSubtaskTool(task, opts.createSubtask);

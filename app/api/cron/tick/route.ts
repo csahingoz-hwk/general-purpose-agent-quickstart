@@ -48,6 +48,12 @@ async function handle(request: Request) {
       return rows.map((r) => String(r.userId));
     },
     pollEvents: (userId) => pollEventTriggeredRoutinesForUser({ userId }),
+    expireApprovals: async (now) => {
+      const { expireApprovalsInProduction } = await import(
+        "@/lib/safety/approval-runtime"
+      );
+      return await expireApprovalsInProduction(now);
+    },
     sleepIdleSessions: async (now) =>
       (await resolveCloudLifecycleStore().sleepIdleSessions({ now }))
         .sleptCount,

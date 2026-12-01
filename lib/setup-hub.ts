@@ -28,6 +28,7 @@ export type SetupRowId =
   | "calendar"
   | "drive"
   | "github"
+  | "google_send"
   | "database"
   | "vault"
   | "redis"
@@ -55,6 +56,8 @@ export type SetupLinkLabelKey =
   | "setupHowToConnect"
   | "setupOpenDevices"
   | "setupReconnect"
+  | "setupReconnectForSending"
+  | "setupOpenVault"
   | "setupOpen";
 
 export type SetupRow = {
@@ -95,6 +98,8 @@ export type SetupHubInput = {
   googleEnableApiUrl?: string | null;
   githubConnected: boolean;
   githubOAuthReady: boolean;
+  /** Phase 4: real sends switched on (CONNECTOR_SENDS_ENABLED). */
+  connectorSendsEnabled?: boolean;
   billing: {
     reachable: boolean;
     spentUsd: number | null;
@@ -239,6 +244,24 @@ export function buildSetupHub(input: SetupHubInput): SetupHubSection[] {
           : { kind: "none" },
       };
 
+  // Phase 4: sending needs wider Google permissions, granted once by the
+  // owner ("Reconnect for sending"); every send still asks (hard floor).
+  const sendsOn = Boolean(input.connectorSendsEnabled);
+  const googleSend: SetupRow = {
+    id: "google_send",
+    section: "you_connect",
+    status: input.googleConnected && sendsOn ? "ready" : "optional",
+    variant: input.googleConnected && sendsOn ? "ready" : "missing",
+    missingSettings: sendsOn ? [] : ["CONNECTOR_SENDS_ENABLED"],
+    action: input.googleSignInReady
+      ? {
+          kind: "link",
+          href: `/connect/google/start?scopes=send&returnTo=${encodeURIComponent("/setup?connected=google")}`,
+          labelKey: "setupReconnectForSending",
+        }
+      : { kind: "none" },
+  };
+
   const redisSet = input.hasEnv("REDIS_URL");
   const redis: SetupRow = {
     id: "redis",
@@ -256,13 +279,18 @@ export function buildSetupHub(input: SetupHubInput): SetupHubSection[] {
 
   const setUpForYou: SetupRow[] = [
     envRow(input, "database", "set_up_for_you", ["POSTGRES_URL"]),
-    envRow(
-      input,
-      "vault",
-      "set_up_for_you",
-      ["SECRET_VAULT_KEY"],
-      input.vaultReady
-    ),
+    {
+      ...envRow(
+        input,
+        "vault",
+        "set_up_for_you",
+        ["SECRET_VAULT_KEY"],
+        input.vaultReady
+      ),
+      action: input.vaultReady
+        ? { kind: "link", href: "/setup/vault", labelKey: "setupOpenVault" }
+        : { kind: "none" },
+    },
     redis,
     envRow(input, "files", "set_up_for_you", ["BLOB_READ_WRITE_TOKEN"]),
     envRow(
@@ -381,7 +409,7 @@ export function buildSetupHub(input: SetupHubInput): SetupHubSection[] {
 
   return [
     { id: "models", rows: models },
-    { id: "you_connect", rows: [...googleRows, github] },
+    { id: "you_connect", rows: [...googleRows, googleSend, github] },
     { id: "set_up_for_you", rows: setUpForYou },
     { id: "devices", rows: devices },
     { id: "usage", rows: [spend, budgetAlert] },

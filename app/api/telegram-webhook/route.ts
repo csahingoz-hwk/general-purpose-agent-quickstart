@@ -78,6 +78,56 @@ export function POST(request?: Request): Response | Promise<Response> {
         }
         return decided;
       },
+      // Phase 4: signed buttons bound to the `Approval` row — first answer
+      // wins across Telegram, the web inbox and the chat card.
+      answerApprovalRow: async ({
+        userId,
+        approvalId,
+        decision,
+        digestPrefix,
+        telegramChatId,
+      }) => {
+        const { answerApprovalInProduction } = await import(
+          "@/lib/safety/approval-runtime"
+        );
+        const answered = await answerApprovalInProduction({
+          userId,
+          approvalId,
+          decision,
+          via: "telegram",
+          expectedDigestPrefix: digestPrefix,
+        });
+        const { ownerLocale } = await import("@/lib/tasks/results-runtime");
+        const copy = getCopy(
+          await ownerLocale({
+            userId,
+            prompt: answered.ok ? (answered.task?.prompt ?? "") : "",
+          })
+        );
+        const text = answered.ok
+          ? decision === "approved"
+            ? copy.telegramApproved
+            : copy.telegramDenied
+          : answered.reason === "already_decided"
+            ? copy.telegramAlreadyDecided
+            : answered.reason === "expired"
+              ? copy.telegramApprovalExpired
+              : null;
+        if (text) {
+          await sendTelegramText({ chatId: telegramChatId, text }).catch(
+            () => null
+          );
+        }
+        return answered.ok
+          ? { ok: true, taskId: answered.task?.id ?? null }
+          : { ok: false, reason: answered.reason };
+      },
+      taskApprovalId: async ({ task }) => {
+        const { taskApprovalIdInProduction } = await import(
+          "@/lib/safety/approval-runtime"
+        );
+        return await taskApprovalIdInProduction(task);
+      },
       // Owner text: a normal assistant turn, after the 200 is sent.
       startConversation: ({ owner, telegramChatId, text, updateId }) => {
         after(async () => {

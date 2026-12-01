@@ -143,6 +143,8 @@ export async function executeVoiceTextAgentHandoff(opts: {
   vaultStore?: SecretVaultStore;
   memoryStore?: MemoryStore;
   approvalPrefsStore?: ApprovalPreferencesStore;
+  /** Phase 4 `Approval` rows (default: Postgres when configured). */
+  approvalStore?: import("@/lib/safety/approvals").ApprovalStore;
   journalStore?: ToolExecutionJournalStore;
   taskStore?: BackgroundTaskStore;
   fetchImpl?: typeof fetch;
@@ -263,6 +265,9 @@ export async function executeVoiceTextAgentHandoff(opts: {
       approvalMode: approvalSettings.approvalMode,
       rules: toolRules,
       journalStore: opts.journalStore,
+      // Voice puts its cards into the same chat: answered there (Phase 4).
+      approvalOrigin: { origin: "chat", originId: opts.chatId },
+      ...(opts.approvalStore ? { approvalStore: opts.approvalStore } : {}),
     }
   ) as ToolSet;
 

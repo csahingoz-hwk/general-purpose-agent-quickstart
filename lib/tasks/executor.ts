@@ -9,7 +9,18 @@ import {
 import { classifyReplyError } from "@/lib/ai/context/errors";
 import { containsRestrictedWorkData } from "@/lib/connectors/google-workspace";
 import { computeActionDigest } from "@/lib/safety/action-review";
-import type { ToolExecutionJournalStore } from "@/lib/safety/approval-preferences";
+import {
+  getPipelineDecider,
+  type ToolExecutionJournalStore,
+} from "@/lib/safety/approval-preferences";
+import {
+  type ApprovalOrigin,
+  type ApprovalStore,
+  approvalExpiresAt,
+  resolveApprovalStore,
+} from "@/lib/safety/approvals";
+import { runWithApprovedAction } from "@/lib/safety/approved-context";
+import { buildApprovalPreview, summarizeAction } from "@/lib/safety/pipeline";
 import { fillCopy, getCopy, type UiLocale } from "@/lib/ui-copy";
 import {
   finalAssistantText,
@@ -62,6 +73,8 @@ export type RunModelStep = (args: {
 export type ExecutorDeps = {
   store: DurableTaskStore;
   journal: ToolExecutionJournalStore;
+  /** Phase 4 `Approval` rows (default: Postgres when configured). */
+  approvals?: ApprovalStore;
   buildTools: (task: BackgroundTaskRecord) => ToolSet | Promise<ToolSet>;
   runModelStep: RunModelStep;
   systemPrompt?: (task: BackgroundTaskRecord, locale: UiLocale) => string;
@@ -192,6 +205,24 @@ function errorReason(err: unknown): string {
   return classifyReplyError(err).code;
 }
 
+/** Which surface raised a task's approval card (all of them expire, §6.3). */
+export function approvalOriginForTask(
+  task: Pick<BackgroundTaskRecord, "origin">
+): ApprovalOrigin {
+  switch (task.origin) {
+    case "routine":
+      return "routine";
+    case "telegram":
+      return "telegram";
+    case "webhook":
+      return "webhook";
+    case "voice":
+      return "voice";
+    default:
+      return "task";
+  }
+}
+
 /** Generic one-step model call (AI SDK 7). Tools are schema-only; no execute. */
 export function generateTextModelStep(
   resolveModel: (task: BackgroundTaskRecord) => LanguageModel,
@@ -231,6 +262,7 @@ export async function runTaskSlice(
   const cancelPollMs = opts.cancelPollMs ?? 5000;
   const log = deps.log ?? (() => undefined);
   const { store } = deps;
+  const approvals = deps.approvals ?? resolveApprovalStore();
 
   const leased = await store.acquireLease({
     id: opts.taskId,
@@ -422,81 +454,165 @@ export async function runTaskSlice(
               tool: call.toolName,
             });
           } else if (decision === "denied") {
+            const note = cp.approvalNotes?.[call.toolCallId];
             output = {
               type: "execution-denied",
-              reason: "The owner declined this action.",
+              reason:
+                note === "expired"
+                  ? "The approval expired after 30 minutes. The action was not taken."
+                  : "The owner declined this action.",
             };
-            stepMessage = fillCopy(copy.taskApprovalDenied, {
-              tool: call.toolName,
-            });
-          } else if (
-            decision !== "approved" &&
-            (await toolNeedsApproval(
-              tool,
-              call.input,
-              call.toolCallId,
-              cp.messages
-            ))
-          ) {
-            cp.awaitingApproval = {
-              toolCallId: call.toolCallId,
-              toolName: call.toolName,
-              inputPreview: previewInput(call.input),
-            };
-            return await finish("awaiting_approval", {
-              stepMessage: fillCopy(copy.taskAwaitingApprovalFor, {
-                tool: call.toolName,
-              }),
-            });
+            stepMessage =
+              note === "expired"
+                ? fillCopy(copy.taskApprovalExpired, { tool: call.toolName })
+                : fillCopy(copy.taskApprovalDenied, { tool: call.toolName });
           } else {
-            const guard = await deps.journal.beginExecution({
-              userId: task.userId,
-              chatId: task.id,
-              toolCallId: call.toolCallId,
-              toolName: call.toolName,
-              digest: computeActionDigest(call.toolName, call.input),
-              bootId: deps.bootId,
-            });
-            if (guard.allowed) {
-              try {
-                const value = await tool.execute(call.input, {
+            const decider = getPipelineDecider(tool);
+            const pipeline = decider ? await decider.decide(call.input) : null;
+            const digest = computeActionDigest(call.toolName, call.input);
+            const approvalId =
+              decision === "approved"
+                ? cp.approvalIds?.[call.toolCallId]
+                : undefined;
+            const asks = pipeline
+              ? pipeline.verdict === "ask"
+              : await toolNeedsApproval(
+                  tool,
+                  call.input,
+                  call.toolCallId,
+                  cp.messages
+                );
+            const mustAsk = pipeline
+              ? asks && !approvalId
+              : asks && decision !== "approved";
+            if (mustAsk) {
+              // Raise one `Approval` row (bound to this exact input) and pause.
+              let rowId: string | undefined;
+              if (pipeline) {
+                const origin = approvalOriginForTask(task);
+                const row = await approvals.create({
+                  userId: task.userId,
+                  actionClass: pipeline.actionClass,
+                  toolName: call.toolName,
+                  actionDigest: pipeline.digest,
+                  summary: summarizeAction(call.toolName, call.input),
+                  preview: buildApprovalPreview(pipeline, call.input, {
+                    taskTitle: task.title,
+                  }),
+                  origin,
+                  originId: task.id,
                   toolCallId: call.toolCallId,
-                  messages: cp.messages,
-                  abortSignal: AbortSignal.timeout(
-                    Math.max(1000, opts.deadlineAt - now())
-                  ),
+                  expiresAt: approvalExpiresAt(origin, new Date(now())),
+                  now: new Date(now()),
                 });
-                await deps.journal
-                  .finishExecution({
-                    chatId: task.id,
-                    toolCallId: call.toolCallId,
-                    status: "completed",
-                  })
-                  .catch(() => undefined);
-                output = { type: "json", value: toJsonSafe(value) as never };
-              } catch (err) {
-                await deps.journal
-                  .finishExecution({
-                    chatId: task.id,
-                    toolCallId: call.toolCallId,
-                    status: "failed",
-                  })
-                  .catch(() => undefined);
-                output = {
-                  type: "error-text",
-                  value: `Tool ${call.toolName} failed (${errorReason(err)}).`,
-                };
-                stepMessage = fillCopy(copy.taskStepToolFailed, {
-                  tool: call.toolName,
-                });
+                rowId = row.id;
               }
-            } else {
-              // Started before a crash/redeploy, or already done: never repeat it.
-              const message = fillCopy(copy.taskToolInterrupted, {
+              cp.awaitingApproval = {
+                toolCallId: call.toolCallId,
+                toolName: call.toolName,
+                inputPreview: previewInput(call.input),
+                ...(rowId ? { approvalId: rowId } : {}),
+              };
+              return await finish("awaiting_approval", {
+                stepMessage: fillCopy(copy.taskAwaitingApprovalFor, {
+                  tool: call.toolName,
+                }),
+              });
+            }
+
+            let consumedId: string | null = null;
+            let refusedReason: string | null = null;
+            if (approvalId) {
+              const consumed = await approvals.consume({
+                userId: task.userId,
+                id: approvalId,
+                actionDigest: digest,
+                now: new Date(now()),
+              });
+              if (consumed.ok) {
+                consumedId = approvalId;
+              } else {
+                refusedReason = consumed.reason;
+              }
+            }
+
+            if (refusedReason) {
+              // Approved row does not match this action (edited, replayed,
+              // already run): never execute it.
+              output = {
+                type: "error-text",
+                value: `Not run: the approval does not match this action (${refusedReason}). A new approval is needed.`,
+              };
+              stepMessage = fillCopy(copy.taskApprovalRefused, {
                 tool: call.toolName,
               });
-              output = { type: "error-text", value: message };
-              stepMessage = message;
+            } else {
+              const guard = await deps.journal.beginExecution({
+                userId: task.userId,
+                chatId: task.id,
+                toolCallId: call.toolCallId,
+                toolName: call.toolName,
+                digest,
+                bootId: deps.bootId,
+              });
+              if (guard.allowed) {
+                try {
+                  const runTool = () =>
+                    (
+                      tool.execute as (
+                        input: unknown,
+                        o: unknown
+                      ) => Promise<unknown>
+                    )(call.input, {
+                      toolCallId: call.toolCallId,
+                      messages: cp.messages,
+                      abortSignal: AbortSignal.timeout(
+                        Math.max(1000, opts.deadlineAt - now())
+                      ),
+                    });
+                  const boundId = consumedId;
+                  const value = boundId
+                    ? await runWithApprovedAction(
+                        {
+                          approvalId: boundId,
+                          toolName: call.toolName,
+                          actionDigest: digest,
+                        },
+                        runTool
+                      )
+                    : await runTool();
+                  await deps.journal
+                    .finishExecution({
+                      chatId: task.id,
+                      toolCallId: call.toolCallId,
+                      status: boundId ? "executed" : "completed",
+                    })
+                    .catch(() => undefined);
+                  output = { type: "json", value: toJsonSafe(value) as never };
+                } catch (err) {
+                  await deps.journal
+                    .finishExecution({
+                      chatId: task.id,
+                      toolCallId: call.toolCallId,
+                      status: "failed",
+                    })
+                    .catch(() => undefined);
+                  output = {
+                    type: "error-text",
+                    value: `Tool ${call.toolName} failed (${errorReason(err)}).`,
+                  };
+                  stepMessage = fillCopy(copy.taskStepToolFailed, {
+                    tool: call.toolName,
+                  });
+                }
+              } else {
+                // Started before a crash/redeploy, or already done: never repeat it.
+                const message = fillCopy(copy.taskToolInterrupted, {
+                  tool: call.toolName,
+                });
+                output = { type: "error-text", value: message };
+                stepMessage = message;
+              }
             }
           }
 
@@ -690,6 +806,13 @@ export async function decideTaskApproval(opts: {
   taskId: string;
   decision: "approved" | "denied";
   locale?: UiLocale;
+  /** "expired": the 30-minute window passed (written to the task). */
+  note?: "expired";
+  /**
+   * The `Approval` row being answered. When given it must be the one the task
+   * is waiting on (an old row can never answer a newer pause).
+   */
+  approvalId?: string;
 }): Promise<BackgroundTaskRecord | null> {
   const task = await opts.store.getTask({
     userId: opts.userId,
@@ -703,9 +826,26 @@ export async function decideTaskApproval(opts: {
     ? readCheckpoint(task.checkpoint, task.prompt)
     : initialCheckpoint(task.prompt);
 
+  if (
+    opts.approvalId &&
+    cp.awaitingApproval?.approvalId &&
+    cp.awaitingApproval.approvalId !== opts.approvalId
+  ) {
+    return null;
+  }
   if (!cp.awaitingApproval) {
     // Paused before any step ran (delegateTask on risky/untrusted input).
     if (opts.decision === "denied") {
+      if (opts.note === "expired") {
+        return await opts.store.transitionTask({
+          userId: opts.userId,
+          id: opts.taskId,
+          status: "cancelled",
+          stepMessage: fillCopy(copy.taskApprovalExpired, {
+            tool: task.title,
+          }),
+        });
+      }
       return await opts.store.cancelTask({
         userId: opts.userId,
         id: opts.taskId,
@@ -721,7 +861,14 @@ export async function decideTaskApproval(opts: {
   }
 
   const { toolCallId, toolName } = cp.awaitingApproval;
+  const approvalId = cp.awaitingApproval.approvalId ?? opts.approvalId;
   cp.approvals[toolCallId] = opts.decision;
+  if (approvalId) {
+    cp.approvalIds = { ...(cp.approvalIds ?? {}), [toolCallId]: approvalId };
+  }
+  if (opts.note) {
+    cp.approvalNotes = { ...(cp.approvalNotes ?? {}), [toolCallId]: opts.note };
+  }
   cp.awaitingApproval = null;
   return await opts.store.resumeAfterApproval({
     userId: opts.userId,
@@ -730,7 +877,9 @@ export async function decideTaskApproval(opts: {
     stepMessage:
       opts.decision === "approved"
         ? copy.taskApprovedByOwner
-        : fillCopy(copy.taskApprovalDenied, { tool: toolName }),
+        : opts.note === "expired"
+          ? fillCopy(copy.taskApprovalExpired, { tool: toolName })
+          : fillCopy(copy.taskApprovalDenied, { tool: toolName }),
   });
 }
 

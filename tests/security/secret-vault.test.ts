@@ -11,7 +11,7 @@ import {
 
 const TEST_MASTER_KEY = "unit-test-only-vault-master-key-at-least-32-bytes";
 
-test("secret vault fails closed when both SECRET_VAULT_KEY and AUTH_SECRET are missing or too short, and derives a subkey from AUTH_SECRET when configured", () => {
+test("secret vault fails closed without SECRET_VAULT_KEY; AUTH_SECRET alone never configures it (Phase 4, A4.8)", () => {
   const prev = process.env.SECRET_VAULT_KEY;
   const prevAuth = process.env.AUTH_SECRET;
   try {
@@ -42,8 +42,22 @@ test("secret vault fails closed when both SECRET_VAULT_KEY and AUTH_SECRET are m
 
     process.env.AUTH_SECRET =
       "owner-auth-secret-at-least-thirty-two-bytes-long";
+    assert.equal(isVaultConfigured(), false);
+    assert.throws(
+      () =>
+        encryptSecretPayload({
+          userId: "user-1",
+          name: "GEMINI_API_KEY",
+          plaintext: "AIzaSyExampleKey123456",
+        }),
+      (err: unknown) =>
+        err instanceof VaultError && err.code === "vault_key_missing"
+    );
+
+    process.env.SECRET_VAULT_KEY =
+      "dedicated-rotated-vault-key-at-least-32-bytes";
     assert.equal(isVaultConfigured(), true);
-    const encFromAuth = encryptSecretPayload({
+    const sealed = encryptSecretPayload({
       userId: "user-1",
       name: "GEMINI_API_KEY",
       plaintext: "AIzaSyExampleKey123456",
@@ -52,23 +66,10 @@ test("secret vault fails closed when both SECRET_VAULT_KEY and AUTH_SECRET are m
       decryptSecretPayload({
         userId: "user-1",
         name: "GEMINI_API_KEY",
-        ciphertext: encFromAuth.ciphertext,
-        iv: encFromAuth.iv,
-        authTag: encFromAuth.authTag,
-      }),
-      "AIzaSyExampleKey123456"
-    );
-
-    // Adding a dedicated SECRET_VAULT_KEY later still decrypts rows encrypted under AUTH_SECRET
-    process.env.SECRET_VAULT_KEY =
-      "dedicated-rotated-vault-key-at-least-32-bytes";
-    assert.equal(
-      decryptSecretPayload({
-        userId: "user-1",
-        name: "GEMINI_API_KEY",
-        ciphertext: encFromAuth.ciphertext,
-        iv: encFromAuth.iv,
-        authTag: encFromAuth.authTag,
+        ciphertext: sealed.ciphertext,
+        iv: sealed.iv,
+        authTag: sealed.authTag,
+        keyVersion: sealed.keyVersion,
       }),
       "AIzaSyExampleKey123456"
     );
@@ -103,6 +104,7 @@ test("AES-256-GCM binds ciphertext to owner userId and secret name via AAD", () 
     ciphertext: encrypted.ciphertext,
     iv: encrypted.iv,
     authTag: encrypted.authTag,
+    keyVersion: encrypted.keyVersion,
     masterKey: TEST_MASTER_KEY,
   });
   assert.equal(roundTrip, "1//0gVerySensitiveRefreshToken9876");
@@ -116,6 +118,7 @@ test("AES-256-GCM binds ciphertext to owner userId and secret name via AAD", () 
         ciphertext: encrypted.ciphertext,
         iv: encrypted.iv,
         authTag: encrypted.authTag,
+        keyVersion: encrypted.keyVersion,
         masterKey: TEST_MASTER_KEY,
       }),
     (err: unknown) =>
@@ -131,6 +134,7 @@ test("AES-256-GCM binds ciphertext to owner userId and secret name via AAD", () 
         ciphertext: encrypted.ciphertext,
         iv: encrypted.iv,
         authTag: encrypted.authTag,
+        keyVersion: encrypted.keyVersion,
         masterKey: TEST_MASTER_KEY,
       }),
     (err: unknown) =>

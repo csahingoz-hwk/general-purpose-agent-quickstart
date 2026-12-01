@@ -8,6 +8,7 @@ import {
   validateMacCliInvocation,
 } from "@/lib/mac-bridge/policy";
 import { reviewActionRisk } from "@/lib/safety/action-review";
+import { currentApprovedAction } from "@/lib/safety/approved-context";
 import { generateUUID } from "@/lib/utils";
 
 async function createPausedMacApprovalTask(opts: {
@@ -83,7 +84,13 @@ export function createMacBridgeTools(opts: {
         };
       }
 
-      if (decision.tier === "needs_approval" || hasUntrustedContext) {
+      // The approval pipeline already asked and the owner approved this exact
+      // command (consumed Approval, digest-bound): run it.
+      const pipelineApproved = currentApprovedAction()?.toolName === "macExec";
+      if (
+        (decision.tier === "needs_approval" || hasUntrustedContext) &&
+        !pipelineApproved
+      ) {
         const review = reviewActionRisk({
           toolName: "macExec",
           input: { command, repoName },
@@ -214,7 +221,10 @@ export function createMacBridgeTools(opts: {
         };
       }
 
-      if (hasUntrustedContext) {
+      if (
+        hasUntrustedContext &&
+        currentApprovedAction()?.toolName !== "macRunAgentCli"
+      ) {
         const review = reviewActionRisk({
           toolName: "macRunAgentCli",
           input: { cli, repoName, branch, prompt },

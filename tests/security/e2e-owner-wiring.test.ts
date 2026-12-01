@@ -32,7 +32,7 @@ function userTurn(text: string) {
   };
 }
 
-test("after owner verification, AUTH_SECRET + default flags embed vault, voice, memory, routines, connectors, vision, and media out of the box", async () => {
+test("after owner verification, SECRET_VAULT_KEY + default flags embed vault, voice, memory, routines, connectors, vision, and media out of the box (AUTH_SECRET alone never unlocks the vault)", async () => {
   const savedEnv = {
     AUTH_SECRET: process.env.AUTH_SECRET,
     SECRET_VAULT_KEY: process.env.SECRET_VAULT_KEY,
@@ -55,7 +55,11 @@ test("after owner verification, AUTH_SECRET + default flags embed vault, voice, 
     process.env.AUTH_SECRET =
       "verified-owner-auth-secret-with-at-least-32-chars";
 
-    // 1. Vault is immediately ready via domain-separated HKDF over AUTH_SECRET
+    // 1. Phase 4 (A4.8): AUTH_SECRET alone does NOT configure the vault;
+    // the dedicated SECRET_VAULT_KEY does.
+    assert.equal(isVaultConfigured(), false);
+    process.env.SECRET_VAULT_KEY =
+      "dedicated-vault-key-for-tests-at-least-32-chars";
     assert.equal(isVaultConfigured(), true);
     const vault = createInMemoryVaultStore();
 

@@ -10,10 +10,7 @@ import {
   createPostgresExecutionJournalStore,
   PROCESS_BOOT_ID,
 } from "@/lib/safety/approval-preferences";
-import {
-  buildTaskApprovalButtons,
-  sendTelegramText,
-} from "@/lib/telegram-hardened";
+import { sendTelegramText } from "@/lib/telegram-hardened";
 import { getCopy, type UiLocale } from "@/lib/ui-copy";
 import {
   deliverTaskResult,
@@ -119,13 +116,12 @@ export function createProductionResultDeps(): ResultDeliveryDeps {
     },
     sendTelegram: ({ chatId, text, buttons }) =>
       sendTelegramText({ chatId, text, buttons }),
-    approvalButtons: (task, locale) => {
-      const copy = getCopy(locale);
-      return buildTaskApprovalButtons({
-        task,
-        secret: process.env.TELEGRAM_WEBHOOK_SECRET,
-        labels: { approve: copy.telegramApprove, deny: copy.telegramDeny },
-      });
+    // Phase 4: buttons bound to the task's `Approval` row (id + digest).
+    approvalButtons: async (task, locale) => {
+      const { taskApprovalButtons } = await import(
+        "@/lib/safety/approval-runtime"
+      );
+      return await taskApprovalButtons(task, locale);
     },
     log: (event, fields) => console.info(`[tasks] ${event}`, fields),
   };

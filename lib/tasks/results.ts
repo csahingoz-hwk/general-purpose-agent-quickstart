@@ -46,7 +46,10 @@ export type ResultDeliveryDeps = {
   approvalButtons?: (
     task: BackgroundTaskRecord,
     locale: UiLocale
-  ) => TelegramInlineButton[][] | undefined;
+  ) =>
+    | TelegramInlineButton[][]
+    | undefined
+    | Promise<TelegramInlineButton[][] | undefined>;
   log?: (event: string, fields: Record<string, unknown>) => void;
 };
 
@@ -251,7 +254,9 @@ export async function deliverTaskResult(
         text,
         buttons:
           task.status === "awaiting_approval"
-            ? deps.approvalButtons?.(task, locale)
+            ? await Promise.resolve(deps.approvalButtons?.(task, locale)).catch(
+                () => undefined
+              )
             : undefined,
       });
       outcome.telegram = sent.ok ? "sent" : "failed";

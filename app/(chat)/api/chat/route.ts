@@ -42,6 +42,7 @@ import {
   safeModelError,
 } from "@/lib/ai/context/errors";
 import {
+  isConnectorSendsEnabled,
   needsArtifactInstructions,
   selectToolsWithRanking,
 } from "@/lib/ai/context/select-tools";
@@ -113,6 +114,7 @@ import {
 } from "@/lib/ai/tools/memory-tools";
 import { requestSuggestions } from "@/lib/ai/tools/request-suggestions";
 import { scheduleTask } from "@/lib/ai/tools/schedule-task";
+import { createSendTools } from "@/lib/ai/tools/send-actions";
 import { setHomeLocation } from "@/lib/ai/tools/set-home-location";
 import { setSoul } from "@/lib/ai/tools/set-soul";
 import { updateDocument } from "@/lib/ai/tools/update-document";
@@ -169,6 +171,12 @@ import {
   applyOwnerPoliciesToToolSet,
   resolveApprovalPreferencesStore,
 } from "@/lib/safety/approval-preferences";
+import { resolveApprovalStore } from "@/lib/safety/approvals";
+import {
+  ownerMessagesFrom,
+  syncChatApprovalResponses,
+  untrustedSourcesForTurn,
+} from "@/lib/safety/chat-approvals";
 import {
   BUILT_IN_SKILLS,
   createPostgresSkillStore,
@@ -544,6 +552,31 @@ export async function POST(request: Request) {
         expirePendingApprovalsOnNewUserTurn(baseSavedUiMessages);
       expiredMessagesToPersist = expiredSweep.expiredMessages;
       uiMessages = [...expiredSweep.messages, message as ChatMessage];
+    }
+
+    // Phase 4: the chat card and the `Approval` row are one decision. Record
+    // the owner's card answers on the rows before any approved tool runs (a
+    // row already answered in the inbox or on Telegram keeps that answer);
+    // a new message retires this chat's waiting rows like its cards.
+    if (session.user.type !== "guest") {
+      const approvalRows = resolveApprovalStore();
+      if (isToolApprovalFlow) {
+        await syncChatApprovalResponses({
+          approvals: approvalRows,
+          userId: session.user.id,
+          chatId: id,
+          before: baseSavedUiMessages,
+          after: uiMessages,
+        }).catch(() => null);
+      } else if (expiredMessagesToPersist.length > 0) {
+        await approvalRows
+          .expirePendingForOrigin({
+            userId: session.user.id,
+            origin: "chat",
+            originId: id,
+          })
+          .catch(() => 0);
+      }
     }
 
     // Persist message sweeps + new user message concurrently while model streaming starts;
@@ -1161,6 +1194,10 @@ export async function POST(request: Request) {
                             calGithub.githubCreateDraftReview,
                         }
                       : {}),
+                    // Phase 4 real sends: hard floor, always a card.
+                    ...(isConnectorSendsEnabled()
+                      ? createSendTools({ userId: session.user.id })
+                      : {}),
                     ...(isMediaStudioEnabled()
                       ? createMediaTools({
                           userId: session.user.id,
@@ -1208,6 +1245,23 @@ export async function POST(request: Request) {
                   approvalMode: ownerApprovalSettings.approvalMode,
                   rules: ownerToolRules,
                   hasUntrustedContext: turnHasUntrustedContext,
+                  untrustedSources: turnHasUntrustedContext
+                    ? untrustedSourcesForTurn({
+                        toolNames: [
+                          ...intentMatchedTools,
+                          ...uiMessages.flatMap((m) =>
+                            m.parts
+                              .map((p) => String(p.type))
+                              .filter((t) => t.startsWith("tool-"))
+                              .map((t) => t.slice(5))
+                          ),
+                        ],
+                        hasUntrustedAttachment:
+                          attachmentPrep.hasUntrustedAttachment,
+                      })
+                    : [],
+                  ownerMessages: ownerMessagesFrom(uiMessages),
+                  approvalOrigin: { origin: "chat", originId: id },
                 })
               : localTools;
           // If explicit "remember this: ..." was already handled deterministically above,

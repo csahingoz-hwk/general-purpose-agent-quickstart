@@ -1,7 +1,10 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { auth, signIn } from "@/app/(auth)/auth";
 import { isOwnerIdentity } from "@/lib/access-policy";
-import { GOOGLE_WORKSPACE_CONNECT_SCOPE } from "@/lib/connectors/google-vault-auth";
+import {
+  GOOGLE_SEND_SCOPES,
+  GOOGLE_WORKSPACE_CONNECT_SCOPE,
+} from "@/lib/connectors/google-vault-auth";
 import { isGoogleSignInConfigured } from "@/lib/google-owner";
 
 function sanitizeReturnTo(raw: string | null): string {
@@ -23,6 +26,11 @@ export async function GET(request: NextRequest) {
   const url = request.nextUrl;
   const safeReturnTo = sanitizeReturnTo(url.searchParams.get("returnTo"));
   const selectAccount = url.searchParams.get("selectAccount") === "1";
+  // Phase 4 "Reconnect for sending": ask Google for the wider scopes once.
+  const forSending = url.searchParams.get("scopes") === "send";
+  const scope = forSending
+    ? [GOOGLE_WORKSPACE_CONNECT_SCOPE, ...GOOGLE_SEND_SCOPES].join(" ")
+    : GOOGLE_WORKSPACE_CONNECT_SCOPE;
 
   const session = await auth();
   if (!session?.user || !isOwnerIdentity(session.user)) {
@@ -46,7 +54,7 @@ export async function GET(request: NextRequest) {
         redirectTo: completionPath,
       },
       {
-        scope: GOOGLE_WORKSPACE_CONNECT_SCOPE,
+        scope,
         access_type: "offline",
         prompt: selectAccount ? "select_account consent" : "consent",
         include_granted_scopes: "true",

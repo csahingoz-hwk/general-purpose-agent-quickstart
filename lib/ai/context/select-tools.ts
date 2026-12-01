@@ -55,6 +55,11 @@ export const AVAILABLE_CHAT_TOOLS = [
   "buildHtmlPageOrDashboard",
   "createExcalidrawDiagram",
   "generateInfographic",
+  // Phase 4 real sends (hard floor: always an approval card).
+  "gmailSendMessage",
+  "calendarSendInvite",
+  "githubSubmitReview",
+  "driveTrashFile",
 ] as const;
 
 export type ChatToolName = (typeof AVAILABLE_CHAT_TOOLS)[number];
@@ -195,6 +200,10 @@ function hasInfographicIntent(phrase: string): boolean {
 
 /** Tools that change stored state; never offered in a turn that reads open-web content. */
 const STATE_CHANGING_TOOLS: readonly ChatToolName[] = [
+  "gmailSendMessage",
+  "calendarSendInvite",
+  "githubSubmitReview",
+  "driveTrashFile",
   "setHomeLocation",
   "setSoul",
   "scheduleTask",
@@ -267,6 +276,40 @@ function hasPersonalEmailReadIntent(phrase: string): boolean {
     PERSONAL_EMAIL_NOUN_PATTERN.test(phrase) &&
     PERSONAL_EMAIL_READ_CUE_PATTERN.test(phrase)
   );
+}
+
+/** Phase 4: real sends are offered only when switched on and clearly asked. */
+export function isConnectorSendsEnabled(): boolean {
+  return process.env.CONNECTOR_SENDS_ENABLED === "true";
+}
+
+const SEND_EMAIL_INTENT =
+  /(?<![\p{L}])(?:send|email|e-?mail|mail)(?![\p{L}])[\s\S]*(?:@|address|adres|subject|konu)|(?<![\p{L}])(?:gönder|yolla|ilet)\p{L}*(?![\p{L}])/iu;
+const SEND_INVITE_INTENT =
+  /(?<![\p{L}])(?:invite|invitation|davet\p{L}*)(?![\p{L}])/iu;
+const SUBMIT_REVIEW_INTENT =
+  /(?<![\p{L}])(?:submit|post|publish|gönder|yayınla)(?![\p{L}])[\s\S]*(?:review|pull request|\bpr\b|inceleme)/iu;
+const DRIVE_DELETE_INTENT =
+  /(?<![\p{L}])(?:delete|remove|trash|sil\p{L}*)(?![\p{L}])[\s\S]*(?:drive|file|dosya)|(?:drive|file|dosya)[\s\S]*(?<![\p{L}])(?:delete|remove|trash|sil\p{L}*)(?![\p{L}])/iu;
+
+export function sendToolsForPhrase(phrase: string): ChatToolName[] {
+  if (!isConnectorSendsEnabled() || SYNTHETIC_DEMO_PATTERN.test(phrase)) {
+    return [];
+  }
+  const out: ChatToolName[] = [];
+  if (SEND_EMAIL_INTENT.test(phrase)) {
+    out.push("gmailSendMessage");
+  }
+  if (SEND_INVITE_INTENT.test(phrase)) {
+    out.push("calendarSendInvite");
+  }
+  if (SUBMIT_REVIEW_INTENT.test(phrase)) {
+    out.push("githubSubmitReview");
+  }
+  if (DRIVE_DELETE_INTENT.test(phrase)) {
+    out.push("driveTrashFile");
+  }
+  return out;
 }
 
 function hasPersonalEmailDraftIntent(phrase: string): boolean {
@@ -985,6 +1028,12 @@ export function selectToolsWithRanking(
       ) {
         enabled.push("gmailCreateDraft");
         intentOnly.push("gmailCreateDraft");
+      }
+      for (const sendTool of sendToolsForPhrase(phrase)) {
+        if (!enabled.includes(sendTool)) {
+          enabled.push(sendTool);
+          intentOnly.push(sendTool);
+        }
       }
 
       if (hasPersonalCalendarReadIntent(phrase)) {

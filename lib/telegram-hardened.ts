@@ -109,6 +109,111 @@ export function verifyTelegramApprovalCallback(opts: {
   };
 }
 
+/**
+ * Phase 4: buttons bound to the `Approval` row (not only to a task). Format
+ * `v2:<a|d>:<approval id, 32 hex>:<first 8 hex of the action digest>:<sig16>`
+ * = 63 bytes (Telegram allows 64). HMAC-SHA256 with the webhook secret.
+ */
+export function signApprovalRowCallback(opts: {
+  decision: "approve" | "deny";
+  approvalId: string;
+  actionDigest: string;
+  secret: string;
+}): string {
+  const flag = opts.decision === "approve" ? "a" : "d";
+  const base = `v2:${flag}:${compactUuid(opts.approvalId)}:${opts.actionDigest
+    .slice(0, 8)
+    .toLowerCase()}`;
+  const sig16 = createHmac("sha256", Buffer.from(opts.secret, "utf8"))
+    .update(`tg-approval-v2:${base}`, "utf8")
+    .digest("hex")
+    .slice(0, 16);
+  return `${base}:${sig16}`;
+}
+
+export function verifyApprovalRowCallback(opts: {
+  callbackData: string;
+  secret: string;
+}):
+  | {
+      valid: true;
+      decision: "approve" | "deny";
+      approvalId: string;
+      digestPrefix: string;
+    }
+  | { valid: false } {
+  const secret = opts.secret.trim();
+  if (secret.length < 16 || secret === "****") {
+    return { valid: false };
+  }
+  const parts = opts.callbackData.split(":");
+  if (parts.length !== 5 || parts[0] !== "v2") {
+    return { valid: false };
+  }
+  const [, flag, compactId, digest8, sig16] = parts;
+  if (
+    (flag !== "a" && flag !== "d") ||
+    !/^[0-9a-f]{32}$/.test(compactId ?? "") ||
+    !/^[0-9a-f]{8}$/.test(digest8 ?? "") ||
+    !/^[0-9a-f]{16}$/.test(sig16 ?? "")
+  ) {
+    return { valid: false };
+  }
+  const base = `v2:${flag}:${compactId}:${digest8}`;
+  const expected = createHmac("sha256", Buffer.from(secret, "utf8"))
+    .update(`tg-approval-v2:${base}`, "utf8")
+    .digest("hex")
+    .slice(0, 16);
+  if (
+    !timingSafeEqual(
+      Buffer.from(sig16 ?? "", "utf8"),
+      Buffer.from(expected, "utf8")
+    )
+  ) {
+    return { valid: false };
+  }
+  return {
+    valid: true,
+    decision: flag === "a" ? "approve" : "deny",
+    approvalId: expandUuid(compactId ?? ""),
+    digestPrefix: digest8 ?? "",
+  };
+}
+
+/** Allow once / Deny buttons for one `Approval` row. */
+export function buildApprovalRowButtons(opts: {
+  approval: { id: string; actionDigest: string };
+  secret: string | null | undefined;
+  labels: { approve: string; deny: string };
+}): TelegramInlineButton[][] | undefined {
+  const secret = (opts.secret ?? "").trim();
+  if (secret.length < 16 || secret === "****") {
+    return undefined;
+  }
+  return [
+    [
+      {
+        text: opts.labels.approve,
+        callbackData: signApprovalRowCallback({
+          decision: "approve",
+          approvalId: opts.approval.id,
+          actionDigest: opts.approval.actionDigest,
+          secret,
+        }),
+      },
+      {
+        text: opts.labels.deny,
+        callbackData: signApprovalRowCallback({
+          decision: "deny",
+          approvalId: opts.approval.id,
+          actionDigest: opts.approval.actionDigest,
+          secret,
+        }),
+      },
+    ],
+  ];
+}
+
 export function computeTaskApprovalDigest(
   task: Pick<BackgroundTaskRecord, "kind" | "title" | "prompt">
 ): string {
@@ -308,6 +413,28 @@ export async function handleHardenedTelegramUpdate(opts: {
     telegramChatId: string;
   }) => Promise<BackgroundTaskRecord | null>;
   /**
+   * Phase 4: answer an `Approval` row (first answer wins; the row must
+   * belong to the linked owner and its digest must start with the signed
+   * prefix). Used for v2 buttons and — via `taskApprovalId` — for older
+   * task-bound buttons, so there is one decision path.
+   */
+  answerApprovalRow?: (opts: {
+    userId: string;
+    approvalId: string;
+    decision: "approved" | "denied";
+    digestPrefix?: string;
+    telegramChatId: string;
+  }) => Promise<{
+    ok: boolean;
+    reason?: string;
+    taskId?: string | null;
+  }>;
+  /** The `Approval` row a paused task waits on (created when missing). */
+  taskApprovalId?: (opts: {
+    userId: string;
+    task: BackgroundTaskRecord;
+  }) => Promise<string | null>;
+  /**
    * Run a normal assistant turn for owner text (the route schedules it after
    * the response). Absent: legacy behaviour (enqueue a background task).
    */
@@ -330,8 +457,11 @@ export async function handleHardenedTelegramUpdate(opts: {
           | "approved"
           | "denied"
           | "budget_exhausted"
-          | "conversation";
+          | "conversation"
+          | "already_decided"
+          | "expired";
         taskId?: string;
+        approvalId?: string;
       };
     }
 > {
@@ -371,6 +501,48 @@ export async function handleHardenedTelegramUpdate(opts: {
     }
   }
 
+  if (opts.update.callback_query?.data?.startsWith("v2:")) {
+    const v2 = verifyApprovalRowCallback({
+      callbackData: opts.update.callback_query.data,
+      secret: String(opts.webhookSecret),
+    });
+    if (!v2.valid || !opts.answerApprovalRow) {
+      return { httpStatus: 401, body: { error: "Invalid callback signature" } };
+    }
+    const answered = await opts.answerApprovalRow({
+      userId: linkedOwner.id,
+      approvalId: v2.approvalId,
+      decision: v2.decision === "approve" ? "approved" : "denied",
+      digestPrefix: v2.digestPrefix,
+      telegramChatId: chatId,
+    });
+    if (!answered.ok && answered.reason === "digest_mismatch") {
+      return { httpStatus: 401, body: { error: "Action digest mismatch" } };
+    }
+    if (!answered.ok) {
+      return {
+        httpStatus: 200,
+        body:
+          answered.reason === "already_decided" || answered.reason === "expired"
+            ? {
+                ok: true,
+                action: answered.reason,
+                approvalId: v2.approvalId,
+              }
+            : { ok: true, ignored: true },
+      };
+    }
+    return {
+      httpStatus: 200,
+      body: {
+        ok: true,
+        action: v2.decision === "approve" ? "approved" : "denied",
+        approvalId: v2.approvalId,
+        ...(answered.taskId ? { taskId: answered.taskId } : {}),
+      },
+    };
+  }
+
   if (opts.update.callback_query?.data) {
     const verified = verifyTelegramApprovalCallback({
       callbackData: opts.update.callback_query.data,
@@ -391,6 +563,36 @@ export async function handleHardenedTelegramUpdate(opts: {
     const expectedDigest = computeTaskApprovalDigest(existing);
     if (!expectedDigest.startsWith(verified.digestPrefix)) {
       return { httpStatus: 401, body: { error: "Action digest mismatch" } };
+    }
+
+    // Older task-bound button: answer the task's `Approval` row (one path).
+    if (opts.answerApprovalRow && opts.taskApprovalId) {
+      const approvalId = await opts.taskApprovalId({
+        userId: linkedOwner.id,
+        task: existing,
+      });
+      if (approvalId) {
+        const answered = await opts.answerApprovalRow({
+          userId: linkedOwner.id,
+          approvalId,
+          decision: verified.decision === "approve" ? "approved" : "denied",
+          telegramChatId: chatId,
+        });
+        return {
+          httpStatus: 200,
+          body: answered.ok
+            ? {
+                ok: true,
+                action: verified.decision === "approve" ? "approved" : "denied",
+                taskId: existing.id,
+                approvalId,
+              }
+            : answered.reason === "already_decided" ||
+                answered.reason === "expired"
+              ? { ok: true, action: answered.reason, approvalId }
+              : { ok: true, ignored: true },
+        };
+      }
     }
 
     if (opts.decideApproval) {

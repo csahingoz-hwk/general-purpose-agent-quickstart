@@ -1,11 +1,43 @@
 import { randomUUID } from "node:crypto";
 import { ensureParitySchema } from "@/lib/db/ensure-parity-schema";
 import { getSharedPostgresClient } from "@/lib/db/shared-pool";
-import { computeActionDigest } from "./action-review";
-import { detectPromptInjection } from "./untrusted-content";
+import {
+  classifyAction,
+  isActionClass,
+  isHardFloorClass,
+} from "./action-classes";
+import {
+  type ApprovalOrigin,
+  type ApprovalStore,
+  approvalExpiresAt,
+  resolveApprovalStore,
+} from "./approvals";
+import {
+  currentApprovedAction,
+  runWithApprovedAction,
+} from "./approved-context";
+import type { ModelReviewer } from "./auto-review";
+import {
+  buildApprovalPreview,
+  decideAction,
+  type OwnerRuleLike,
+  type PipelineDecision,
+  summarizeAction,
+} from "./pipeline";
 
 export type OwnerApprovalMode = "ask_every_time" | "draft_without_asking";
-export type ToolRuleDecision = "always_allow" | "never_allow";
+
+/**
+ * Owner rules (REDESIGN_PLAN §4.4, §6.3). Phase 4 values:
+ * `allow_automatically` / `ask_first` (migration 0011 rewrote the old
+ * `always_allow` → `allow_automatically` and `never_allow` → `ask_first`).
+ * `scope`: "tool" (one tool) or "class" (a whole action class, e.g. every
+ * `write`). Ask first wins whenever rules overlap.
+ */
+export type ToolRuleDecision = "allow_automatically" | "ask_first";
+export type ToolRuleScope = "tool" | "class";
+
+export const MAX_RULES_PER_KIND = 20;
 
 export type OwnerAssistantSettingsRecord = {
   userId: string;
@@ -17,96 +49,124 @@ export type OwnerAssistantSettingsRecord = {
 export type ToolApprovalRuleRecord = {
   id: string;
   userId: string;
+  /** Tool name (scope "tool") or action class (scope "class"). */
   toolName: string;
+  scope: ToolRuleScope;
   decision: ToolRuleDecision;
   createdAt: string;
   updatedAt: string;
 };
 
+/** Old values still arriving from older clients or rows. */
+export function normalizeRuleDecision(raw: unknown): ToolRuleDecision | null {
+  if (raw === "allow_automatically" || raw === "always_allow") {
+    return "allow_automatically";
+  }
+  if (raw === "ask_first" || raw === "never_allow") {
+    return "ask_first";
+  }
+  return null;
+}
+
+export function normalizeRuleScope(raw: unknown): ToolRuleScope {
+  return raw === "class" ? "class" : "tool";
+}
+
+export class RuleRejectedError extends Error {
+  readonly code: RuleRejectionCode;
+  constructor(code: RuleRejectionCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export type RuleRejectionCode =
+  | "hard_floor"
+  | "rule_limit"
+  | "invalid_target"
+  | "invalid_rule";
+
 /**
- * Unsent draft-only tools that create private drafts without sending emails,
- * invites, or external messages. Under `draft_without_asking`, these run
- * without pausing on an approval gate (unless tainted by prompt injection or
- * blocked by a `never_allow` rule), while any send/outbound/schedule tool
- * still asks before executing.
+ * API-side checks (A4.5, A4.6): "Allow automatically" is refused for every
+ * hard-floor class (send, destructive, purchase, install, credential) — by
+ * tool or by class — and each kind of rule is capped at 20.
  */
-export const UNSENT_DRAFT_TOOLS = new Set<string>([
-  "gmailCreateDraft",
-  "calendarCreateDraftEvent",
-  "driveCreateDraftDoc",
-  "githubCreateDraftReview",
-]);
-
-export const SIDE_EFFECT_GUARDED_TOOLS = new Set<string>([
-  "gmailCreateDraft",
-  "calendarCreateDraftEvent",
-  "driveCreateDraftDoc",
-  "githubCreateDraftReview",
-  "draftOutboundMessage",
-  "scheduleTask",
-  "cancelSchedule",
-  "generateVideoClip",
-  "cloudExec",
-  "cloudWriteFile",
-  "macExec",
-  "macRunAgentCli",
-]);
-
-export type EffectiveApprovalPolicy =
-  | {
-      action: "block_by_rule";
-      needsApproval: false;
-      reason: string;
-    }
-  | {
-      action: "auto_allow";
-      needsApproval: false;
-    }
-  | {
-      action: "require_approval";
-      needsApproval: true;
-    };
-
-export function resolveEffectiveToolApproval(opts: {
-  toolName: string;
-  defaultNeedsApproval: boolean;
-  approvalMode: OwnerApprovalMode;
-  rulesMap: ReadonlyMap<string, ToolRuleDecision>;
-  hasUntrustedContext?: boolean;
-  serializedInput?: string;
-}): EffectiveApprovalPolicy {
-  const rule = opts.rulesMap.get(opts.toolName);
-  if (rule === "never_allow") {
+export function validateRuleRequest(opts: {
+  scope: ToolRuleScope;
+  target: string;
+  decision: ToolRuleDecision;
+  existing: readonly ToolApprovalRuleRecord[];
+}): { ok: true } | { ok: false; code: RuleRejectionCode; message: string } {
+  const target = opts.target.trim();
+  if (!target) {
     return {
-      action: "block_by_rule",
-      needsApproval: false,
-      reason: `Blocked because "${opts.toolName}" is set to Never allow in Settings.`,
+      ok: false,
+      code: "invalid_target",
+      message: "Rule needs a target.",
     };
   }
-
-  if (opts.serializedInput) {
-    const injection = detectPromptInjection(opts.serializedInput);
-    if (injection.suspicious) {
-      return { action: "require_approval", needsApproval: true };
+  if (opts.scope === "class" && !isActionClass(target)) {
+    return {
+      ok: false,
+      code: "invalid_target",
+      message: `Unknown action class: ${target}`,
+    };
+  }
+  if (opts.decision === "allow_automatically") {
+    const actionClass =
+      opts.scope === "class" && isActionClass(target)
+        ? target
+        : classifyAction({ toolName: target, input: {} }).actionClass;
+    const commandTool = target === "cloudExec" || target === "macExec";
+    if (isHardFloorClass(actionClass) || commandTool) {
+      return {
+        ok: false,
+        code: "hard_floor",
+        message:
+          "Sends, deletions, purchases, installs and stored logins always ask. They cannot be allowed automatically.",
+      };
     }
   }
-
-  if (rule === "always_allow") {
-    return { action: "auto_allow", needsApproval: false };
+  const replacing = opts.existing.some(
+    (r) => r.scope === opts.scope && r.toolName === target
+  );
+  const sameKind = opts.existing.filter(
+    (r) => r.decision === opts.decision
+  ).length;
+  if (!replacing && sameKind >= MAX_RULES_PER_KIND) {
+    return {
+      ok: false,
+      code: "rule_limit",
+      message: `At most ${MAX_RULES_PER_KIND} rules of each kind.`,
+    };
   }
+  return { ok: true };
+}
 
-  if (
-    opts.approvalMode === "draft_without_asking" &&
-    UNSENT_DRAFT_TOOLS.has(opts.toolName)
-  ) {
-    return { action: "auto_allow", needsApproval: false };
+export function rulesToPipeline(
+  rules: readonly ToolApprovalRuleRecord[]
+): OwnerRuleLike[] {
+  return rules.map((r) => ({
+    scope: r.scope,
+    target: r.toolName,
+    decision: r.decision,
+  }));
+}
+
+function mapRuleRow(r: Record<string, unknown>): ToolApprovalRuleRecord | null {
+  const decision = normalizeRuleDecision(r.decision);
+  if (!decision) {
+    return null;
   }
-
-  if (opts.defaultNeedsApproval) {
-    return { action: "require_approval", needsApproval: true };
-  }
-
-  return { action: "auto_allow", needsApproval: false };
+  return {
+    id: String(r.id),
+    userId: String(r.userId),
+    toolName: String(r.toolName),
+    scope: normalizeRuleScope(r.scope),
+    decision,
+    createdAt: new Date(String(r.createdAt)).toISOString(),
+    updatedAt: new Date(String(r.updatedAt)).toISOString(),
+  };
 }
 
 export interface ApprovalPreferencesStore {
@@ -117,14 +177,17 @@ export interface ApprovalPreferencesStore {
     uiLocale?: "auto" | "en" | "tr";
   }) => Promise<OwnerAssistantSettingsRecord>;
   listToolRules: (userId: string) => Promise<ToolApprovalRuleRecord[]>;
+  /** Throws `RuleRejectedError` (hard floor, 20-cap). */
   setToolRule: (opts: {
     userId: string;
     toolName: string;
     decision: ToolRuleDecision;
+    scope?: ToolRuleScope;
   }) => Promise<ToolApprovalRuleRecord>;
   deleteToolRule: (opts: {
     userId: string;
     toolName: string;
+    scope?: ToolRuleScope;
   }) => Promise<boolean>;
 }
 
@@ -164,25 +227,41 @@ export function createInMemoryApprovalPreferencesStore(): ApprovalPreferencesSto
         .map((r) => ({ ...r }));
       return Promise.resolve(list);
     },
-    setToolRule({ userId, toolName, decision }) {
+    async setToolRule({ userId, toolName, decision, scope = "tool" }) {
       const cleanTool = toolName.trim();
-      const key = `${userId}:${cleanTool}`;
+      const existingRules = await this.listToolRules(userId);
+      const check = validateRuleRequest({
+        scope,
+        target: cleanTool,
+        decision,
+        existing: existingRules,
+      });
+      if (!check.ok) {
+        throw new RuleRejectedError(check.code, check.message);
+      }
+      const key = `${userId}:${scope}:${cleanTool}`;
       const existing = rulesMap.get(key);
       const now = new Date(Date.now() + seq++).toISOString();
       const record: ToolApprovalRuleRecord = {
         id: existing?.id ?? randomUUID(),
         userId,
         toolName: cleanTool,
+        scope,
         decision,
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
       };
       rulesMap.set(key, record);
-      return Promise.resolve({ ...record });
+      return { ...record };
     },
-    deleteToolRule({ userId, toolName }) {
-      const key = `${userId}:${toolName.trim()}`;
-      return Promise.resolve(rulesMap.delete(key));
+    deleteToolRule({ userId, toolName, scope }) {
+      const scopes: ToolRuleScope[] = scope ? [scope] : ["tool", "class"];
+      let deleted = false;
+      for (const sc of scopes) {
+        deleted =
+          rulesMap.delete(`${userId}:${sc}:${toolName.trim()}`) || deleted;
+      }
+      return Promise.resolve(deleted);
     },
   };
 }
@@ -196,6 +275,8 @@ export const PROCESS_BOOT_ID = randomUUID();
 export type ExecutionJournalStatus =
   | "in_flight"
   | "completed"
+  /** Ran once under a consumed Approval (hard floor / asked actions). */
+  | "executed"
   | "interrupted"
   | "failed";
 
@@ -231,7 +312,7 @@ export interface ToolExecutionJournalStore {
   finishExecution: (opts: {
     chatId: string;
     toolCallId: string;
-    status: "completed" | "failed" | "interrupted";
+    status: "completed" | "executed" | "failed" | "interrupted";
   }) => Promise<void>;
   sweepStaleInFlightForBoot: (opts: {
     userId?: string;
@@ -295,7 +376,7 @@ export function createInMemoryExecutionJournalStore(): ToolExecutionJournalStore
             entry: { ...existing },
           };
         }
-        if (existing.status === "completed") {
+        if (existing.status === "completed" || existing.status === "executed") {
           return {
             allowed: false,
             reason: "already_completed",
@@ -448,53 +529,57 @@ export function createPostgresApprovalPreferencesStore(): ApprovalPreferencesSto
     async listToolRules(userId) {
       const sql = await readySql();
       const rows = await sql`
-        SELECT "id", "userId", "toolName", "decision", "createdAt", "updatedAt"
+        SELECT "id", "userId", "toolName", "scope", "decision", "createdAt", "updatedAt"
         FROM "ToolApprovalRule"
         WHERE "userId" = ${userId}::uuid
         ORDER BY "updatedAt" DESC
       `;
-      return rows.map((r) => ({
-        id: String(r.id),
-        userId: String(r.userId),
-        toolName: String(r.toolName),
-        decision: (r.decision === "never_allow"
-          ? "never_allow"
-          : "always_allow") as ToolRuleDecision,
-        createdAt: new Date(String(r.createdAt)).toISOString(),
-        updatedAt: new Date(String(r.updatedAt)).toISOString(),
-      }));
+      return rows
+        .map((r) => mapRuleRow(r))
+        .filter((r): r is ToolApprovalRuleRecord => r !== null);
     },
-    async setToolRule({ userId, toolName, decision }) {
+    async setToolRule({ userId, toolName, decision, scope = "tool" }) {
+      const cleanName = toolName.trim().slice(0, 80);
+      const existing = await this.listToolRules(userId);
+      const check = validateRuleRequest({
+        scope,
+        target: cleanName,
+        decision,
+        existing,
+      });
+      if (!check.ok) {
+        throw new RuleRejectedError(check.code, check.message);
+      }
       const sql = await readySql();
       const id = randomUUID();
-      const cleanName = toolName.trim().slice(0, 80);
       const [row] = await sql`
-        INSERT INTO "ToolApprovalRule" ("id", "userId", "toolName", "decision", "createdAt", "updatedAt")
-        VALUES (${id}::uuid, ${userId}::uuid, ${cleanName}, ${decision}, now(), now())
-        ON CONFLICT ("userId", "toolName")
+        INSERT INTO "ToolApprovalRule" ("id", "userId", "toolName", "scope", "decision", "createdAt", "updatedAt")
+        VALUES (${id}::uuid, ${userId}::uuid, ${cleanName}, ${scope}, ${decision}, now(), now())
+        ON CONFLICT ("userId", "scope", "toolName")
         DO UPDATE SET
           "decision" = EXCLUDED."decision",
           "updatedAt" = now()
-        RETURNING "id", "userId", "toolName", "decision", "createdAt", "updatedAt"
+        RETURNING "id", "userId", "toolName", "scope", "decision", "createdAt", "updatedAt"
       `;
-      return {
-        id: String(row.id),
-        userId: String(row.userId),
-        toolName: String(row.toolName),
-        decision: (row.decision === "never_allow"
-          ? "never_allow"
-          : "always_allow") as ToolRuleDecision,
-        createdAt: new Date(String(row.createdAt)).toISOString(),
-        updatedAt: new Date(String(row.updatedAt)).toISOString(),
-      };
+      const mapped = mapRuleRow(row);
+      if (!mapped) {
+        throw new RuleRejectedError("invalid_rule", "Rule could not be saved.");
+      }
+      return mapped;
     },
-    async deleteToolRule({ userId, toolName }) {
+    async deleteToolRule({ userId, toolName, scope }) {
       const sql = await readySql();
-      const rows = await sql`
-        DELETE FROM "ToolApprovalRule"
-        WHERE "userId" = ${userId}::uuid AND "toolName" = ${toolName.trim()}
-        RETURNING "id"
-      `;
+      const rows = scope
+        ? await sql`
+            DELETE FROM "ToolApprovalRule"
+            WHERE "userId" = ${userId}::uuid AND "toolName" = ${toolName.trim()} AND "scope" = ${scope}
+            RETURNING "id"
+          `
+        : await sql`
+            DELETE FROM "ToolApprovalRule"
+            WHERE "userId" = ${userId}::uuid AND "toolName" = ${toolName.trim()}
+            RETURNING "id"
+          `;
       return rows.length > 0;
     },
   };
@@ -579,7 +664,7 @@ export function createPostgresExecutionJournalStore(): ToolExecutionJournalStore
             entry: mapped,
           };
         }
-        if (mapped.status === "completed") {
+        if (mapped.status === "completed" || mapped.status === "executed") {
           return { allowed: false, reason: "already_completed", entry: mapped };
         }
         if (mapped.status === "in_flight") {
@@ -628,12 +713,66 @@ export function createPostgresExecutionJournalStore(): ToolExecutionJournalStore
   };
 }
 
+/** Non-enumerable handle on a wrapped tool: the executor asks the pipeline. */
+export const PIPELINE_DECIDER = Symbol.for("gpa.approvalPipeline");
+
+export type PipelineDecider = {
+  toolName: string;
+  decide: (input: unknown) => Promise<PipelineDecision>;
+};
+
+export function getPipelineDecider(toolObj: unknown): PipelineDecider | null {
+  if (!toolObj || typeof toolObj !== "object") {
+    return null;
+  }
+  const found = (toolObj as Record<symbol, unknown>)[PIPELINE_DECIDER];
+  return found ? (found as PipelineDecider) : null;
+}
+
+export type ApprovalRefusal = {
+  status: "approval_required" | "blocked_by_policy";
+  toolName: string;
+  reason: string;
+  approvalId?: string;
+  message: string;
+};
+
+function refusal(
+  toolName: string,
+  reason: string,
+  approvalId?: string
+): ApprovalRefusal {
+  const message =
+    reason === "digest_mismatch" || reason === "superseded"
+      ? "This action changed after it was approved, so it was not run. It needs a new approval."
+      : reason === "denied"
+        ? "The owner declined this action. It was not run."
+        : reason === "expired"
+          ? "The approval expired. The action was not run."
+          : reason === "already_executed"
+            ? "This approved action already ran once. It was not run again."
+            : "This action needs the owner's approval. It was not run.";
+  return {
+    status: "approval_required",
+    toolName,
+    reason,
+    ...(approvalId ? { approvalId } : {}),
+    message,
+  };
+}
+
 /**
- * Wraps chat tools with:
- * 1. Owner approval mode (`ask_every_time` vs `draft_without_asking`)
- * 2. Per-tool `always_allow` / `never_allow` rules
- * 3. Restart-safe `ToolExecutionJournal` guard so mid-flight side-effecting
- *    tool calls never execute twice across a restart or redeploy.
+ * Wraps a tool set so every call goes through the ONE approval pipeline
+ * (lib/safety/pipeline.ts) — chat, Telegram turns, voice hand-off and
+ * background tasks all use this function:
+ *
+ * - `needsApproval(input)` = the pipeline's verdict is ASK. When the surface
+ *   shows cards itself (`approvalOrigin`), the `Approval` row is created
+ *   here, bound to the action digest.
+ * - `execute(input)` re-decides, refuses BLOCK, and for an asked action runs
+ *   only after consuming an approved row whose digest matches this exact
+ *   input (status → executed), inside an approved-action scope that the
+ *   sending connectors require. The execution journal records it once.
  */
 export function applyOwnerPoliciesToToolSet<
   TTools extends Record<string, unknown>,
@@ -645,15 +784,34 @@ export function applyOwnerPoliciesToToolSet<
     approvalMode: OwnerApprovalMode;
     rules: readonly ToolApprovalRuleRecord[];
     hasUntrustedContext?: boolean;
+    /** Names of untrusted sources on this turn (shown on the card). */
+    untrustedSources?: readonly string[];
+    /** The owner's own words on this turn (auto review input). */
+    ownerMessages?: readonly string[];
     journalStore?: ToolExecutionJournalStore;
     bootId?: string;
+    approvalStore?: ApprovalStore;
+    /**
+     * Where this surface shows its cards. `null`/absent: the caller creates
+     * and consumes approval rows itself (background-task executor; Telegram
+     * turns hand asked actions to a task).
+     */
+    approvalOrigin?: { origin: ApprovalOrigin; originId: string } | null;
+    reviewer?: ModelReviewer | null;
+    now?: () => Date;
   }
 ): TTools {
-  const rulesMap = new Map<string, ToolRuleDecision>(
-    opts.rules.map((r) => [r.toolName, r.decision])
-  );
+  const pipelineRules = rulesToPipeline(opts.rules);
   const journal = opts.journalStore ?? resolveExecutionJournalStore();
+  const now = opts.now ?? (() => new Date());
+  const untrustedSources = [
+    ...(opts.untrustedSources ?? []),
+    ...(opts.hasUntrustedContext && !(opts.untrustedSources ?? []).length
+      ? ["outside-content"]
+      : []),
+  ];
   const wrapped: Record<string, unknown> = {};
+  const ruleTargets = new Set(opts.rules.map((r) => r.toolName));
 
   for (const [toolName, rawTool] of Object.entries(tools)) {
     if (!rawTool || typeof rawTool !== "object") {
@@ -663,7 +821,7 @@ export function applyOwnerPoliciesToToolSet<
     const toolObj = rawTool as {
       needsApproval?:
         | boolean
-        | ((input: unknown) => boolean | Promise<boolean>);
+        | ((input: unknown, o: unknown) => boolean | Promise<boolean>);
       execute?: (
         input: unknown,
         ctx: {
@@ -675,110 +833,200 @@ export function applyOwnerPoliciesToToolSet<
       [key: string]: unknown;
     };
 
-    const defaultNeedsApproval = Boolean(toolObj.needsApproval);
-    const hasCustomRule = rulesMap.has(toolName);
-    const isGuardedSideEffect = SIDE_EFFECT_GUARDED_TOOLS.has(toolName);
-
-    if (!defaultNeedsApproval && !hasCustomRule && !isGuardedSideEffect) {
+    const staticClass = classifyAction({ toolName, input: {} });
+    const dynamicClass = toolName === "cloudExec" || toolName === "macExec";
+    if (
+      staticClass.actionClass === "read" &&
+      staticClass.known &&
+      !dynamicClass &&
+      !ruleTargets.has(toolName) &&
+      !ruleTargets.has("read")
+    ) {
       wrapped[toolName] = rawTool;
       continue;
     }
 
-    const basePolicy = resolveEffectiveToolApproval({
-      toolName,
-      defaultNeedsApproval,
-      approvalMode: opts.approvalMode,
-      rulesMap,
-      hasUntrustedContext: opts.hasUntrustedContext,
-    });
-
-    const originalExecute = toolObj.execute;
-    wrapped[toolName] = {
-      ...toolObj,
-      needsApproval: basePolicy.needsApproval,
-      ...(typeof originalExecute === "function"
-        ? {
-            execute: async (
-              input: unknown,
-              ctx: {
-                toolCallId: string;
-                messages: unknown[];
-                abortSignal?: AbortSignal;
-              }
-            ) => {
-              const runtimePolicy = resolveEffectiveToolApproval({
-                toolName,
-                defaultNeedsApproval,
-                approvalMode: opts.approvalMode,
-                rulesMap,
-                hasUntrustedContext: opts.hasUntrustedContext,
-                serializedInput: JSON.stringify(input ?? {}),
-              });
-
-              if (runtimePolicy.action === "block_by_rule") {
-                return {
-                  status: "blocked_by_owner_rule" as const,
-                  toolName,
-                  message: runtimePolicy.reason,
-                };
-              }
-
-              if (isGuardedSideEffect) {
-                const callId = ctx?.toolCallId || `call_${randomUUID()}`;
-                const digest = computeActionDigest(toolName, input);
-                const guard = await journal
-                  .beginExecution({
-                    userId: opts.userId,
-                    chatId: opts.chatId,
-                    toolCallId: callId,
-                    toolName,
-                    digest,
-                    bootId: opts.bootId,
-                  })
-                  .catch(() => ({ allowed: true as const }));
-
-                if (!guard.allowed) {
-                  return {
-                    status: "interrupted_on_restart" as const,
-                    reason: guard.reason,
-                    toolName,
-                    message:
-                      "This action was mid-flight during a server restart and was marked interrupted so it cannot run or send twice.",
-                  };
-                }
-
-                try {
-                  const output = await originalExecute.call(
-                    toolObj,
-                    input,
-                    ctx
-                  );
-                  await journal
-                    .finishExecution({
-                      chatId: opts.chatId,
-                      toolCallId: callId,
-                      status: "completed",
-                    })
-                    .catch(() => undefined);
-                  return output;
-                } catch (err) {
-                  await journal
-                    .finishExecution({
-                      chatId: opts.chatId,
-                      toolCallId: callId,
-                      status: "failed",
-                    })
-                    .catch(() => undefined);
-                  throw err;
-                }
-              }
-
-              return await originalExecute.call(toolObj, input, ctx);
-            },
-          }
-        : {}),
+    const toolDefaultAsk = toolObj.needsApproval === true ? true : undefined;
+    const cache = new Map<string, Promise<PipelineDecision>>();
+    const decide = (input: unknown): Promise<PipelineDecision> => {
+      let key = "";
+      try {
+        key = JSON.stringify(input ?? {});
+      } catch {
+        key = String(Math.random());
+      }
+      let hit = cache.get(key);
+      if (!hit) {
+        hit = decideAction({
+          toolName,
+          input,
+          rules: pipelineRules,
+          approvalMode: opts.approvalMode,
+          toolDefaultAsk,
+          untrustedSources,
+          ownerMessages: opts.ownerMessages,
+          reviewer: opts.reviewer,
+        });
+        cache.set(key, hit);
+      }
+      return hit;
     };
+
+    const approvals = () => opts.approvalStore ?? resolveApprovalStore();
+    const originalExecute = toolObj.execute;
+    const next: Record<string, unknown> = {
+      ...toolObj,
+      needsApproval: async (
+        input: unknown,
+        options?: { toolCallId?: string }
+      ) => {
+        const decision = await decide(input);
+        if (decision.verdict !== "ask") {
+          return false;
+        }
+        if (opts.approvalOrigin && options?.toolCallId) {
+          await approvals()
+            .create({
+              userId: opts.userId,
+              actionClass: decision.actionClass,
+              toolName,
+              actionDigest: decision.digest,
+              summary: summarizeAction(toolName, input),
+              preview: buildApprovalPreview(decision, input),
+              origin: opts.approvalOrigin.origin,
+              originId: opts.approvalOrigin.originId,
+              toolCallId: options.toolCallId,
+              expiresAt: approvalExpiresAt(opts.approvalOrigin.origin, now()),
+              now: now(),
+            })
+            .catch(() => null);
+        }
+        return true;
+      },
+    };
+
+    if (typeof originalExecute === "function") {
+      next.execute = async (
+        input: unknown,
+        ctx: {
+          toolCallId: string;
+          messages: unknown[];
+          abortSignal?: AbortSignal;
+        }
+      ) => {
+        const decision = await decide(input);
+        if (decision.verdict === "block") {
+          return {
+            status: "blocked_by_policy" as const,
+            toolName,
+            reason: "hard_rule",
+            message: decision.blockedReason ?? "Blocked by safety policy.",
+          } satisfies ApprovalRefusal;
+        }
+
+        const callId = ctx?.toolCallId || `call_${randomUUID()}`;
+        const proof = currentApprovedAction();
+        let approvalId: string | null =
+          proof &&
+          proof.toolName === toolName &&
+          proof.actionDigest === decision.digest
+            ? proof.approvalId
+            : null;
+
+        if (!approvalId) {
+          const row = opts.approvalOrigin
+            ? await approvals()
+                .findForCall({
+                  userId: opts.userId,
+                  origin: opts.approvalOrigin.origin,
+                  originId: opts.approvalOrigin.originId,
+                  toolCallId: callId,
+                })
+                .catch(() => null)
+            : null;
+          if (row) {
+            const consumed = await approvals().consume({
+              userId: opts.userId,
+              id: row.id,
+              actionDigest: decision.digest,
+              now: now(),
+            });
+            if (!consumed.ok) {
+              return refusal(toolName, consumed.reason, row.id);
+            }
+            approvalId = row.id;
+          } else if (decision.verdict === "ask") {
+            return refusal(toolName, "not_approved");
+          }
+        }
+
+        const run = () => originalExecute.call(toolObj, input, ctx);
+        const boundId = approvalId;
+        const exec = boundId
+          ? () =>
+              runWithApprovedAction(
+                {
+                  approvalId: boundId,
+                  toolName,
+                  actionDigest: decision.digest,
+                },
+                run
+              )
+          : run;
+
+        const journaled = Boolean(boundId) || decision.actionClass !== "read";
+        if (!journaled) {
+          return await exec();
+        }
+        const guard = await journal
+          .beginExecution({
+            userId: opts.userId,
+            chatId: opts.chatId,
+            toolCallId: callId,
+            toolName,
+            digest: decision.digest,
+            bootId: opts.bootId,
+          })
+          .catch(() => ({ allowed: true as const }));
+        if (!guard.allowed) {
+          return {
+            status: "interrupted_on_restart" as const,
+            reason: guard.reason,
+            toolName,
+            message:
+              "This action was mid-flight during a server restart and was marked interrupted so it cannot run or send twice.",
+          };
+        }
+        try {
+          const output = await exec();
+          await journal
+            .finishExecution({
+              chatId: opts.chatId,
+              toolCallId: callId,
+              status: boundId ? "executed" : "completed",
+            })
+            .catch(() => undefined);
+          return output;
+        } catch (err) {
+          await journal
+            .finishExecution({
+              chatId: opts.chatId,
+              toolCallId: callId,
+              status: "failed",
+            })
+            .catch(() => undefined);
+          throw err;
+        }
+      };
+    }
+    Object.defineProperty(next, PIPELINE_DECIDER, {
+      value: { toolName, decide } satisfies PipelineDecider,
+      enumerable: false,
+    });
+    wrapped[toolName] = next;
   }
 
   return wrapped as TTools;
 }
+
+export { UNSENT_DRAFT_TOOLS } from "./pipeline";

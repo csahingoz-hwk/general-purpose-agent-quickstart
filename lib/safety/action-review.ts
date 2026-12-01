@@ -1,5 +1,9 @@
-import { createHash } from "node:crypto";
+import { classifyAction, isHardFloorClass } from "./action-classes";
+import { AUTO_ALLOW_MAX_SCORE, deterministicScore } from "./auto-review";
+import { computeActionDigest } from "./digest";
 import { detectPromptInjection } from "./untrusted-content";
+
+export { computeActionDigest } from "./digest";
 
 export type RiskLevel = "low" | "medium" | "high" | "critical";
 
@@ -11,64 +15,14 @@ export type ActionReviewResult = {
   reasons: string[];
 };
 
-const READ_ONLY_TOOLS = new Set([
-  "getWeather",
-  "getCurrentTime",
-  "getFixtures",
-  "demoInbox",
-  "listMySchedules",
-  "recallMemories",
-  "askUserQuestion",
-  "requestScreenHandoff",
-  "webSearch",
-  "gmailReadMessages",
-  "driveReadFiles",
-  "calendarReadEvents",
-  "githubReadPullRequests",
-]);
-
-const INTERNAL_WRITE_TOOLS = new Set([
-  "setHomeLocation",
-  "setSoul",
-  "createDocument",
-  "editDocument",
-  "updateDocument",
-  "requestSuggestions",
-  "saveProfileFact",
-  "addJournalEntry",
-]);
-
-const ROUTINE_WRITE_TOOLS = new Set([
-  "scheduleTask",
-  "cancelSchedule",
-  "enqueueBackgroundTask",
-]);
-
-function canonicalize(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(canonicalize);
-  }
-  if (value !== null && typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, v]) => v !== undefined)
-      .sort(([a], [b]) => a.localeCompare(b));
-    const sorted: Record<string, unknown> = {};
-    for (const [k, v] of entries) {
-      sorted[k] = canonicalize(v);
-    }
-    return sorted;
-  }
-  return value;
-}
-
-export function computeActionDigest(toolName: string, input: unknown): string {
-  const payload = JSON.stringify({
-    tool: toolName,
-    input: canonicalize(input),
-  });
-  return createHash("sha256").update(payload, "utf8").digest("hex");
-}
-
+/**
+ * Synchronous risk view for tool cards and task creation. It is NOT a second
+ * decision path: it uses the pipeline's own classification
+ * (lib/safety/action-classes.ts) and deterministic score
+ * (lib/safety/auto-review.ts), so it can never say "no approval needed" for
+ * an action the pipeline (lib/safety/pipeline.ts) would ask about. The final
+ * ALLOW / ASK / BLOCK for a tool call is always `decideAction`.
+ */
 export function reviewActionRisk({
   toolName,
   input,
@@ -79,10 +33,37 @@ export function reviewActionRisk({
   hasUntrustedContext?: boolean;
 }): ActionReviewResult {
   const digest = computeActionDigest(toolName, input);
-  const serialized = JSON.stringify(input ?? {});
+  const action = classifyAction({ toolName, input });
+  let serialized = "";
+  try {
+    serialized = JSON.stringify(input ?? {});
+  } catch {
+    serialized = "";
+  }
   const injection = detectPromptInjection(serialized);
+  const tainted = hasUntrustedContext || injection.suspicious;
+  const taintReasons = [
+    ...(hasUntrustedContext
+      ? ["Untrusted external content is present in this turn."]
+      : []),
+    ...(injection.suspicious
+      ? [
+          `Suspicious payload pattern detected (${injection.signals.join(", ")}).`,
+        ]
+      : []),
+  ];
 
-  if (READ_ONLY_TOOLS.has(toolName)) {
+  if (action.blockedReason) {
+    return {
+      toolName,
+      riskLevel: "critical",
+      requiresApproval: true,
+      digest,
+      reasons: [action.blockedReason],
+    };
+  }
+
+  if (action.actionClass === "read") {
     return {
       toolName,
       riskLevel: "low",
@@ -92,59 +73,51 @@ export function reviewActionRisk({
     };
   }
 
-  if (INTERNAL_WRITE_TOOLS.has(toolName)) {
-    if (hasUntrustedContext || injection.suspicious) {
-      return {
-        toolName,
-        riskLevel: "high",
-        requiresApproval: true,
-        digest,
-        reasons: [
-          "Modifies stored assistant state while untrusted or suspicious content is present.",
-        ],
-      };
-    }
+  if (isHardFloorClass(action.actionClass)) {
+    return {
+      toolName,
+      // Tainted drafts/schedules (outbound-shaped) are critical; a tainted
+      // private change is high. Both need approval.
+      riskLevel: tainted && action.defaultAsk ? "critical" : "high",
+      requiresApproval: true,
+      digest,
+      reasons: [
+        "External or outbound action requires explicit owner review before execution.",
+        ...action.reasons,
+        ...taintReasons,
+      ],
+    };
+  }
+
+  const { score, reasons } = deterministicScore({
+    action,
+    input,
+    ownerMessages: [],
+    toolDefaultAsk: action.defaultAsk ?? true,
+  });
+  const quiet = score <= AUTO_ALLOW_MAX_SCORE && !tainted;
+  if (quiet) {
     return {
       toolName,
       riskLevel: "medium",
       requiresApproval: false,
       digest,
-      reasons: ["Updates owner-private workspace state."],
+      reasons: ["Updates owner-private workspace state.", ...reasons],
     };
   }
-
-  if (ROUTINE_WRITE_TOOLS.has(toolName)) {
-    return {
-      toolName,
-      riskLevel:
-        hasUntrustedContext || injection.suspicious ? "critical" : "high",
-      requiresApproval: true,
-      digest,
-      reasons: [
-        "Changes recurring schedule or background task configuration.",
-        ...(hasUntrustedContext
-          ? ["Untrusted external content is present in this turn."]
-          : []),
-      ],
-    };
-  }
-
-  const isCritical = hasUntrustedContext || injection.suspicious;
   return {
     toolName,
-    riskLevel: isCritical ? "critical" : "high",
+    // Tainted drafts/schedules (outbound-shaped) are critical; a tainted
+    // private change is high. Both need approval.
+    riskLevel: tainted && action.defaultAsk ? "critical" : "high",
     requiresApproval: true,
     digest,
     reasons: [
-      "External or outbound action requires explicit owner review before execution.",
-      ...(hasUntrustedContext
-        ? ["Untrusted external content is present in this turn."]
-        : []),
-      ...(injection.suspicious
-        ? [
-            `Suspicious payload pattern detected (${injection.signals.join(", ")}).`,
-          ]
-        : []),
+      action.actionClass === "write" && action.defaultAsk
+        ? "Changes recurring schedule, drafts or background task configuration."
+        : "External or outbound action requires explicit owner review before execution.",
+      ...reasons,
+      ...taintReasons,
     ],
   };
 }

@@ -370,11 +370,15 @@ test("Gmail 403 SERVICE_DISABLED extracts project number without leaking secrets
   assert.match(GOOGLE_WORKSPACE_CONNECT_SCOPE, /\bgmail\.readonly\b/);
   assert.match(GOOGLE_WORKSPACE_CONNECT_SCOPE, /\bcalendar\.readonly\b/);
   assert.match(GOOGLE_WORKSPACE_CONNECT_SCOPE, /\bdrive\.readonly\b/);
-  process.env.APP_OWNER_EMAIL = "csahingoz@gmail.com";
-  assert.equal(isAllowedOwnerGoogleConnectorEmail("csahingoz@gmail.com"), true);
+  process.env.APP_OWNER_EMAIL = "owner@example.test";
+  process.env.GOOGLE_CONNECTOR_TEST_USER_EMAILS =
+    " Second@example.test , not-an-email ";
+  assert.equal(isAllowedOwnerGoogleConnectorEmail("owner@example.test"), true);
+  assert.equal(isAllowedOwnerGoogleConnectorEmail("second@example.test"), true);
+  Reflect.deleteProperty(process.env, "GOOGLE_CONNECTOR_TEST_USER_EMAILS");
   assert.equal(
-    isAllowedOwnerGoogleConnectorEmail("hawkeyedlion.wos@gmail.com"),
-    true
+    isAllowedOwnerGoogleConnectorEmail("second@example.test"),
+    false
   );
   assert.equal(
     isAllowedOwnerGoogleConnectorEmail("stranger@example.com"),
