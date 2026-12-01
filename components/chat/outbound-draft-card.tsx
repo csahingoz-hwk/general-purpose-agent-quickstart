@@ -146,37 +146,33 @@ export function OutboundDraftCard({
     });
   }
 
-  async function handlePersistRule(decision: "always_allow" | "never_allow") {
+  /** "Always allow": an Allow automatically rule for drafts, then save once. */
+  async function handleAlwaysAllow() {
     if (!approvalId || ruleBusy) {
       return;
     }
     setRuleBusy(true);
     try {
-      await fetch(`${basePath}/api/settings/approvals`, {
+      const res = await fetch(`${basePath}/api/settings/approvals`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ toolName: "draftOutboundMessage", decision }),
+        body: JSON.stringify({
+          toolName: "draftOutboundMessage",
+          decision: "allow_automatically",
+        }),
       }).catch(() => null);
       mutate(`${basePath}/api/settings/approvals`);
-      if (decision === "always_allow") {
-        handleSave();
-      } else {
-        setIsEditing(false);
-        addToolApprovalResponse({
-          id: approvalId,
-          approved: false,
-          reason: "Blocked by owner Never allow rule",
-        });
+      if (!res?.ok) {
+        toast({ type: "error", description: copy.rulesLimitReached });
+        return;
       }
-    } finally {
-      setRuleBusy(false);
       toast({
         type: "success",
-        description:
-          decision === "always_allow"
-            ? `draftOutboundMessage: ${copy.alwaysAllow}`
-            : `draftOutboundMessage: ${copy.neverAllow}`,
+        description: `draftOutboundMessage: ${copy.approvalAlwaysAllow}`,
       });
+      handleSave();
+    } finally {
+      setRuleBusy(false);
     }
   }
 
@@ -333,19 +329,10 @@ export function OutboundDraftCard({
               className="inline-flex min-h-9 items-center justify-center rounded-full border border-[color:var(--hairline)] bg-muted/40 px-3 font-medium text-[12px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
               data-testid="approval-always-allow-button"
               disabled={ruleBusy}
-              onClick={() => handlePersistRule("always_allow")}
+              onClick={handleAlwaysAllow}
               type="button"
             >
-              {copy.alwaysAllow}
-            </button>
-            <button
-              className="inline-flex min-h-9 items-center justify-center rounded-full border border-[color:var(--hairline)] bg-muted/40 px-3 font-medium text-[12px] text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
-              data-testid="approval-never-allow-button"
-              disabled={ruleBusy}
-              onClick={() => handlePersistRule("never_allow")}
-              type="button"
-            >
-              {copy.neverAllow}
+              {copy.approvalAlwaysAllow}
             </button>
           </div>
         </div>

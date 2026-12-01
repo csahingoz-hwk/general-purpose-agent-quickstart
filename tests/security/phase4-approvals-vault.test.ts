@@ -1012,7 +1012,8 @@ test("Telegram: signed v2 callbacks — bad signature 401, wrong digest 401, ano
     401
   );
   assert.equal(
-    (await call(`${good.slice(0, -1)}0`)).httpStatus,
+    (await call(`${good.slice(0, -1)}${good.endsWith("0") ? "1" : "0"}`))
+      .httpStatus,
     401,
     "tampered signature"
   );

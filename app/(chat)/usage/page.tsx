@@ -158,7 +158,8 @@ function UsagePageContent() {
     rules?: Array<{
       id: string;
       toolName: string;
-      decision: "always_allow" | "never_allow";
+      scope?: "tool" | "class";
+      decision: "allow_automatically" | "ask_first";
       updatedAt: string;
     }>;
   }>(`${basePath}/api/settings/approvals`, fetcher, {
@@ -512,14 +513,14 @@ function UsagePageContent() {
                         <span
                           className={cn(
                             "inline-flex items-center rounded-full px-2 py-0.5 font-medium text-[11px]",
-                            rule.decision === "always_allow"
+                            rule.decision === "allow_automatically"
                               ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
-                              : "bg-destructive/12 text-destructive"
+                              : "bg-amber-500/12 text-amber-800 dark:text-amber-300"
                           )}
                         >
-                          {rule.decision === "always_allow"
-                            ? copy.ruleBadgeAlwaysAllow
-                            : copy.ruleBadgeNeverAllow}
+                          {rule.decision === "allow_automatically"
+                            ? copy.rulesAllowAutomatically
+                            : copy.rulesAskFirst}
                         </span>
                       </div>
                       <button
