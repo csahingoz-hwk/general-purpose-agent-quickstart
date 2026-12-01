@@ -468,6 +468,24 @@ const en = {
     "The model is busy ({reason}); the task will retry from the last saved step.",
   taskNoModelReply:
     "The task ended without a model reply, so it was marked failed instead of done.",
+  taskResultSucceeded: "✅ Task done: {title}",
+  taskResultFailed: "❌ Task failed: {title}",
+  taskResultAwaitingApproval: "⏸ Task needs your approval: {title}",
+  taskResultApprovalAction: "Waiting to run: {tool}",
+  taskResultApproveLink: "Approve or deny: {link}",
+  taskResultApproveHint: "Approve or deny it in Tasks.",
+  taskResultsChatTitle: "Task results",
+  telegramChatTitle: "Telegram",
+  telegramApprove: "Approve",
+  telegramDeny: "Deny",
+  telegramStartedBackground:
+    "Started — this takes a while, so I'm working on it in the background. I'll message you here when it's done.",
+  telegramNeedsApproval:
+    "This needs your approval before I act, so I started it as a task. I'll send you an approve/deny link here.",
+  telegramTurnFailed:
+    "Sorry, I couldn't answer that right now ({reason}). Please try again in a moment.",
+  telegramApproved: "Approved — continuing the task.",
+  telegramDenied: "Denied — that step won't run.",
   taskToolInterrupted:
     "{tool} was mid-flight when the server restarted; it was not run again so nothing repeats.",
   taskDataBoundary:
@@ -965,6 +983,25 @@ const tr: UiCopy = {
     "Model şu an meşgul ({reason}); görev son kaydedilen adımdan yeniden denenecek.",
   taskNoModelReply:
     "Görev model yanıtı olmadan bitti, bu yüzden tamamlandı değil başarısız olarak işaretlendi.",
+  taskResultSucceeded: "✅ Görev tamamlandı: {title}",
+  taskResultFailed: "❌ Görev başarısız oldu: {title}",
+  taskResultAwaitingApproval: "⏸ Görev onayını bekliyor: {title}",
+  taskResultApprovalAction: "Çalıştırılmayı bekleyen: {tool}",
+  taskResultApproveLink: "Onayla ya da reddet: {link}",
+  taskResultApproveHint:
+    "Görevler sayfasından onaylayabilir ya da reddedebilirsin.",
+  taskResultsChatTitle: "Görev sonuçları",
+  telegramChatTitle: "Telegram",
+  telegramApprove: "Onayla",
+  telegramDeny: "Reddet",
+  telegramStartedBackground:
+    "Başladım — bu biraz sürecek, arka planda üzerinde çalışıyorum. Bitince sana buradan yazacağım.",
+  telegramNeedsApproval:
+    "Bunu yapmadan önce onayın gerekiyor, bu yüzden bir görev olarak başlattım. Onay/ret bağlantısını buraya göndereceğim.",
+  telegramTurnFailed:
+    "Üzgünüm, şu an buna yanıt veremedim ({reason}). Birazdan tekrar dener misin?",
+  telegramApproved: "Onaylandı — göreve devam ediyorum.",
+  telegramDenied: "Reddedildi — o adım çalıştırılmayacak.",
   taskToolInterrupted:
     "{tool} sunucu yeniden başlarken yarıdaydı; bir şey tekrarlanmasın diye yeniden çalıştırılmadı.",
   taskDataBoundary:

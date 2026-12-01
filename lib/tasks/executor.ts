@@ -65,8 +65,13 @@ export type ExecutorDeps = {
   buildTools: (task: BackgroundTaskRecord) => ToolSet | Promise<ToolSet>;
   runModelStep: RunModelStep;
   systemPrompt?: (task: BackgroundTaskRecord, locale: UiLocale) => string;
-  /** Called once a task reaches a terminal state (results back, parent wake-up). */
+  /** Called once a task reaches a terminal state (routine outcome, parent wake-up). */
   onFinished?: (task: BackgroundTaskRecord) => Promise<void>;
+  /**
+   * Results back to the owner (A2.6): called after the row is written as
+   * succeeded, failed or awaiting_approval. Errors never change the task.
+   */
+  onResult?: (task: BackgroundTaskRecord) => Promise<void>;
   /** Schedule the next slice (Cloud Tasks / inline). Absent: the tick picks it up. */
   enqueueContinuation?: (
     taskId: string,
@@ -284,6 +289,9 @@ export async function runTaskSlice(
     log("task.finished", { taskId: task.id, status });
     if (status !== "awaiting_approval" && deps.onFinished) {
       await deps.onFinished(done).catch(() => undefined);
+    }
+    if (deps.onResult) {
+      await deps.onResult(done).catch(() => undefined);
     }
     return result(status, done);
   };

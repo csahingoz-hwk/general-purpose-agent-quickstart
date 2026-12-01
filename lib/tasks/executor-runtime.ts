@@ -16,7 +16,6 @@ import {
   createPostgresExecutionJournalStore,
   PROCESS_BOOT_ID,
 } from "@/lib/safety/approval-preferences";
-import type { UiLocale } from "@/lib/ui-copy";
 import { type DispatchResult, dispatchTaskRun } from "./dispatch";
 import {
   type ExecutorDeps,
@@ -25,12 +24,13 @@ import {
   type SliceResult,
   sliceDeadlineAt,
 } from "./executor";
+import { deliverTaskResultInProduction, ownerLocale } from "./results-runtime";
 import {
   type BackgroundTaskRecord,
   createPostgresTaskStore,
   type DurableTaskStore,
 } from "./runner";
-import { resolveTaskRuntime, taskLocale } from "./runtime";
+import { resolveTaskRuntime } from "./runtime";
 import { buildTaskToolSet } from "./task-tools";
 
 /**
@@ -42,14 +42,6 @@ import { buildTaskToolSet } from "./task-tools";
 
 function log(event: string, fields: Record<string, unknown>) {
   console.info(`[tasks] ${event}`, fields);
-}
-
-async function ownerLocale(task: BackgroundTaskRecord): Promise<UiLocale> {
-  const settings = await createPostgresApprovalPreferencesStore()
-    .getSettings(task.userId)
-    .catch(() => null);
-  const ui = settings?.uiLocale;
-  return taskLocale(task.prompt, ui === "en" || ui === "tr" ? ui : null);
 }
 
 export function createProductionExecutorDeps(opts?: {
@@ -121,6 +113,7 @@ export function createProductionExecutorDeps(opts?: {
         });
       }
     },
+    onResult: deliverTaskResultInProduction,
     enqueueContinuation: async (taskId, { delaySeconds }) => {
       const task = await store.getTaskById(taskId);
       if (!task) {
