@@ -489,7 +489,10 @@ function mapRow(row: Record<string, any>): BackgroundTaskRecord {
     status: row.status as BackgroundTaskStatus,
     riskLevel: row.riskLevel as "low" | "medium" | "high" | "critical",
     scheduleId: row.scheduleId ? String(row.scheduleId) : null,
-    steps: Array.isArray(row.steps) ? (row.steps as TaskStepLog[]) : [],
+    steps: (() => {
+      const steps = parseJsonColumn(row.steps);
+      return Array.isArray(steps) ? (steps as TaskStepLog[]) : [];
+    })(),
     output: row.output ? String(row.output) : null,
     error: row.error ? String(row.error) : null,
     createdAt: new Date(row.createdAt).toISOString(),
@@ -500,7 +503,7 @@ function mapRow(row: Record<string, any>): BackgroundTaskRecord {
     modelId: row.modelId ? String(row.modelId) : null,
     runtime: (row.runtime as TaskRuntime) ?? "cloud",
     origin: (row.origin as TaskOrigin) ?? "chat",
-    checkpoint: row.checkpoint ?? null,
+    checkpoint: parseJsonColumn(row.checkpoint) ?? null,
     leaseUntil: isoOrNull(row.leaseUntil),
     leaseOwner: row.leaseOwner ? String(row.leaseOwner) : null,
     attempts: Number(row.attempts ?? 0),
@@ -524,9 +527,24 @@ async function guard<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-/** jsonb step append done in SQL so concurrent writers never drop a step. */
-function stepJson(message: string, at: string) {
-  return JSON.stringify({ message, timestamp: at });
+/**
+ * jsonb values go through `sql.json(...)`: a pre-stringified value cast with
+ * `::jsonb` is encoded again by postgres.js and lands as a JSON *string*
+ * scalar (rows written that way are still read back below).
+ */
+type SqlJsonArg = Parameters<ReturnType<typeof postgres>["json"]>[0];
+const asJson = (value: unknown) => value as SqlJsonArg;
+
+/** Older rows may hold a JSON string scalar instead of an object/array. */
+function parseJsonColumn(value: unknown): unknown {
+  if (typeof value !== "string") {
+    return value;
+  }
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
 }
 
 export function createPostgresTaskStore(): DurableTaskStore {
@@ -536,7 +554,7 @@ export function createPostgresTaskStore(): DurableTaskStore {
     at: string
   ) =>
     message
-      ? sql`"steps" || jsonb_build_array(${stepJson(message, at)}::jsonb || jsonb_build_object('step', jsonb_array_length("steps") + 1))`
+      ? sql`(CASE WHEN jsonb_typeof("steps") = 'array' THEN "steps" ELSE '[]'::jsonb END) || jsonb_build_array(${sql.json({ message, timestamp: at })} || jsonb_build_object('step', (CASE WHEN jsonb_typeof("steps") = 'array' THEN jsonb_array_length("steps") ELSE 0 END) + 1))`
       : sql`"steps"`;
 
   const store: DurableTaskStore = {
@@ -566,7 +584,7 @@ export function createPostgresTaskStore(): DurableTaskStore {
         const [row] = await sql`
           INSERT INTO "BackgroundTask" ("id", "userId", "kind", "title", "prompt", "status", "riskLevel", "scheduleId", "steps",
             "chatId", "parentTaskId", "modelId", "runtime", "origin")
-          VALUES (${id}, ${userId}, ${kind}, ${title.trim()}, ${prompt.trim()}, 'queued', ${riskLevel}, ${scheduleId}, ${JSON.stringify(steps)}::jsonb,
+          VALUES (${id}, ${userId}, ${kind}, ${title.trim()}, ${prompt.trim()}, 'queued', ${riskLevel}, ${scheduleId}, ${sql.json(asJson(steps))},
             ${chatId}, ${parentTaskId}, ${modelId}, ${runtime}, ${origin})
           RETURNING *
         `;
@@ -685,7 +703,7 @@ export function createPostgresTaskStore(): DurableTaskStore {
         const [row] = await sql`
           UPDATE "BackgroundTask"
           SET
-            "checkpoint" = ${JSON.stringify(checkpoint)}::jsonb,
+            "checkpoint" = ${sql.json(asJson(checkpoint))},
             "steps" = ${appendStepSql(sql, stepMessage, at.toISOString())},
             "leaseUntil" = ${new Date(at.getTime() + leaseMs).toISOString()}::timestamptz
           WHERE "id" = ${id} AND "status" = 'running' AND "leaseOwner" = ${owner}
@@ -712,7 +730,7 @@ export function createPostgresTaskStore(): DurableTaskStore {
           UPDATE "BackgroundTask"
           SET
             "status" = ${status},
-            "checkpoint" = ${checkpoint === undefined ? sql`"checkpoint"` : sql`${JSON.stringify(checkpoint)}::jsonb`},
+            "checkpoint" = ${checkpoint === undefined ? sql`"checkpoint"` : sql`${sql.json(asJson(checkpoint))}`},
             "steps" = ${appendStepSql(sql, stepMessage, at)},
             "output" = ${output === undefined ? sql`"output"` : output},
             "error" = ${error === undefined ? sql`"error"` : error},
@@ -732,7 +750,7 @@ export function createPostgresTaskStore(): DurableTaskStore {
         const [row] = await sql`
           UPDATE "BackgroundTask"
           SET
-            "checkpoint" = ${checkpoint === undefined ? sql`"checkpoint"` : sql`${JSON.stringify(checkpoint)}::jsonb`},
+            "checkpoint" = ${checkpoint === undefined ? sql`"checkpoint"` : sql`${sql.json(asJson(checkpoint))}`},
             "steps" = ${appendStepSql(sql, stepMessage, at)},
             "leaseOwner" = ${retryAt ? "backoff" : null},
             "leaseUntil" = ${retryAt ? retryAt.toISOString() : null}
@@ -750,7 +768,7 @@ export function createPostgresTaskStore(): DurableTaskStore {
           UPDATE "BackgroundTask"
           SET
             "status" = 'queued',
-            "checkpoint" = ${JSON.stringify(checkpoint)}::jsonb,
+            "checkpoint" = ${sql.json(asJson(checkpoint))},
             "steps" = ${appendStepSql(sql, stepMessage, at)},
             "leaseOwner" = NULL,
             "leaseUntil" = NULL

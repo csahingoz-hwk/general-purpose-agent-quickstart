@@ -176,15 +176,15 @@ export async function claimDueRoutinesAndEnqueue(opts: {
         const prompt = String(due.prompt);
         const title = prompt.slice(0, 120) || "Scheduled routine";
         const runtime = resolveTaskRuntime({ kind: "routine", prompt });
-        const steps = JSON.stringify([
+        const steps = [
           { step: 1, message: ROUTINE_ENQUEUED_STEP, timestamp: nowIso },
-        ]);
+        ];
         await txSql`
           INSERT INTO "BackgroundTask" (
             "id", "userId", "kind", "title", "prompt", "status", "riskLevel", "scheduleId", "steps", "origin", "runtime"
           ) VALUES (
             ${taskId}::uuid, ${String(due.userId)}::uuid, 'routine', ${title}, ${prompt},
-            'queued', 'low', ${String(due.id)}::uuid, ${steps}::jsonb, 'routine', ${runtime}
+            'queued', 'low', ${String(due.id)}::uuid, ${sql.json(steps)}, 'routine', ${runtime}
           )
         `;
         await txSql`
