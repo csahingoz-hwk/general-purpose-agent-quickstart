@@ -1799,7 +1799,7 @@ const tr: UiCopy = {
   approvalWarnStoresCredential: "Bu işlem kasana bir parola kaydeder.",
   approvalWarnInstalls: "Bu işlem yeni bir şey kurar.",
   approvalWarnUntrusted:
-    "{source} okunduktan sonra önerildi. Bu içerik senden gelmedi — dikkatle kontrol et.",
+    "Bu öneri {source} okunduktan sonra geldi. O içerik senden gelmedi — dikkatle kontrol et.",
   approvalWarnSuspicious:
     "Metin, asistanı kandırmaya çalışan talimatlar içeriyor gibi görünüyor.",
   approvalHardFloorNote:
