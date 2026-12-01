@@ -142,6 +142,9 @@ export async function ensureParitySchema(
         "iv" varchar(64) NOT NULL,
         "authTag" varchar(64) NOT NULL,
         "keyHint" varchar(16) NOT NULL,
+        "keyVersion" varchar(32),
+        "kind" varchar(16) NOT NULL DEFAULT 'connector',
+        "lastUsedAt" timestamptz,
         "createdAt" timestamptz NOT NULL DEFAULT now(),
         "updatedAt" timestamptz NOT NULL DEFAULT now(),
         UNIQUE ("userId", "name")
@@ -250,10 +253,11 @@ export async function ensureParitySchema(
         "id" uuid PRIMARY KEY,
         "userId" uuid NOT NULL REFERENCES "User"("id") ON DELETE CASCADE,
         "toolName" varchar(80) NOT NULL,
-        "decision" varchar(16) NOT NULL CHECK ("decision" IN ('always_allow', 'never_allow')),
+        "scope" varchar(16) NOT NULL DEFAULT 'tool' CHECK ("scope" IN ('tool', 'class')),
+        "decision" varchar(24) NOT NULL CHECK ("decision" IN ('allow_automatically', 'ask_first')),
         "createdAt" timestamptz NOT NULL DEFAULT now(),
         "updatedAt" timestamptz NOT NULL DEFAULT now(),
-        UNIQUE ("userId", "toolName")
+        UNIQUE ("userId", "scope", "toolName")
       );
       CREATE INDEX IF NOT EXISTS "ToolApprovalRule_user_updated"
         ON "ToolApprovalRule" ("userId", "updatedAt" DESC);

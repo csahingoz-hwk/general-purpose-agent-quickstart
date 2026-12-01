@@ -78,6 +78,13 @@
       "when": 1796128321140,
       "tag": "0010_phase3_chat_model",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796137590733,
+      "tag": "0011_phase4_approvals_vault",
+      "breakpoints": true
     }
   ]
 }

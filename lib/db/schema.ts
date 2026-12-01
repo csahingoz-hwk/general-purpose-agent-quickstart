@@ -185,3 +185,51 @@ export const stream = pgTable(
 );
 
 export type Stream = InferSelectModel<typeof stream>;
+
+/**
+ * Phase 4 (REDESIGN_PLAN §4.4, §6.3): one approval object, many surfaces.
+ * Migration 0011. `sealed` is server-only (vault staging) and never returned.
+ */
+export const approval = pgTable("Approval", {
+  id: uuid("id").primaryKey().notNull(),
+  userId: uuid("userId")
+    .notNull()
+    .references(() => user.id, { onDelete: "cascade" }),
+  class: varchar("class", { length: 24 }).notNull(),
+  toolName: varchar("toolName", { length: 80 }).notNull(),
+  actionDigest: varchar("actionDigest", { length: 64 }).notNull(),
+  summary: varchar("summary", { length: 500 }).notNull(),
+  preview: jsonb("preview").notNull().default({}),
+  origin: varchar("origin", { length: 16 }).notNull(),
+  originId: varchar("originId", { length: 160 }).notNull(),
+  toolCallId: varchar("toolCallId", { length: 160 }),
+  status: varchar("status", { length: 16 }).notNull().default("pending"),
+  expiresAt: timestamp("expiresAt", { withTimezone: true }),
+  decidedVia: varchar("decidedVia", { length: 16 }),
+  decidedAt: timestamp("decidedAt", { withTimezone: true }),
+  executedAt: timestamp("executedAt", { withTimezone: true }),
+  supersededById: uuid("supersededById"),
+  sealed: text("sealed"),
+  createdAt: timestamp("createdAt", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updatedAt", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+export type Approval = InferSelectModel<typeof approval>;
+
+/** Phase 4: one row per use of a stored secret — never the value. */
+export const vaultUseLog = pgTable("VaultUseLog", {
+  id: uuid("id").primaryKey().notNull(),
+  userId: uuid("userId")
+    .notNull()
+    .references(() => user.id, { onDelete: "cascade" }),
+  secretName: varchar("secretName", { length: 120 }).notNull(),
+  tool: varchar("tool", { length: 80 }).notNull(),
+  taskId: varchar("taskId", { length: 64 }),
+  at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type VaultUseLog = InferSelectModel<typeof vaultUseLog>;
