@@ -23,6 +23,7 @@ import { SubpageHeader } from "@/components/chat/subpage-header";
 import { toast } from "@/components/chat/toast";
 import { useUiLocale } from "@/hooks/use-ui-locale";
 import { AUTO_MODEL_ID, type Effort, isEffort } from "@/lib/ai/catalog";
+import { fillCopy, type UiCopy } from "@/lib/ui-copy";
 import { cn, fetcher } from "@/lib/utils";
 
 type ScheduleRow = {
@@ -109,17 +110,42 @@ type EventTriggersResponse = {
 };
 
 const SCHEDULE_OPTIONS = [
-  { label: "Weekdays at 08:00", cron: "0 8 * * 1-5" },
-  { label: "Weekdays at 07:30", cron: "30 7 * * 1-5" },
-  { label: "Every day at 09:00", cron: "0 9 * * *" },
-  { label: "Fridays at 17:00", cron: "0 17 * * 5" },
-  { label: "Month-end days 1–5 at 08:30", cron: "30 8 1-5 * *" },
-  { label: "Custom schedule…", cron: "custom" },
-] as const;
+  { labelKey: "routines_schedule_weekdays0800", cron: "0 8 * * 1-5" },
+  { labelKey: "routines_schedule_weekdays0730", cron: "30 7 * * 1-5" },
+  { labelKey: "routines_schedule_daily0900", cron: "0 9 * * *" },
+  { labelKey: "routines_schedule_fridays1700", cron: "0 17 * * 5" },
+  { labelKey: "routines_schedule_monthStart0830", cron: "30 8 1-5 * *" },
+  { labelKey: "routines_schedule_custom", cron: "custom" },
+] as const satisfies readonly { labelKey: keyof UiCopy; cron: string }[];
 
-function describeCron(cron: string): string {
+function describeCron(copy: UiCopy, cron: string): string {
   const match = SCHEDULE_OPTIONS.find((opt) => opt.cron === cron);
-  return match ? match.label : cron;
+  return match ? copy[match.labelKey] : cron;
+}
+
+const EVENT_STATUS_KEYS = {
+  active: "routines_eventStatus_active",
+  webhook_ready: "routines_eventStatus_webhook_ready",
+  extensible: "routines_eventStatus_extensible",
+} as const satisfies Record<EventTriggerCatalogItem["status"], keyof UiCopy>;
+
+function taskStatusLabel(copy: UiCopy, status: string): string {
+  switch (status) {
+    case "queued":
+      return copy.tasksStatusQueued;
+    case "running":
+      return copy.tasksStatusRunning;
+    case "awaiting_approval":
+      return copy.tasksStatusAwaiting;
+    case "succeeded":
+      return copy.tasksStatusSucceeded;
+    case "failed":
+      return copy.tasksStatusFailed;
+    case "cancelled":
+      return copy.tasksStatusCancelled;
+    default:
+      return status.replace(/_/g, " ");
+  }
 }
 
 export default function RoutinesPage() {
@@ -229,16 +255,16 @@ function RoutinesPageContent() {
       });
       if (!response.ok) {
         const body = await response.json().catch(() => ({}));
-        throw new Error(body.error ?? "Could not create routine");
+        throw new Error(body.error ?? copy.routines_createFailed);
       }
       setPrompt("");
       await mutateSchedules();
-      toast({ type: "success", description: "Routine saved." });
+      toast({ type: "success", description: copy.routines_saved });
     } catch (err) {
       toast({
         type: "error",
         description:
-          err instanceof Error ? err.message : "Could not create routine",
+          err instanceof Error ? err.message : copy.routines_createFailed,
       });
     } finally {
       setBusy(false);
@@ -254,7 +280,7 @@ function RoutinesPageContent() {
     if (response.ok) {
       await mutateSchedules();
     } else {
-      toast({ type: "error", description: "Could not update routine." });
+      toast({ type: "error", description: copy.routines_updateFailed });
     }
   }
 
@@ -284,13 +310,13 @@ function RoutinesPageContent() {
       setTab("tasks");
       toast({
         type: "success",
-        description: "Preview run queued in Background tasks.",
+        description: copy.routines_testRunQueued,
       });
     } else {
       const body = await response.json().catch(() => ({}));
       toast({
         type: "error",
-        description: body.error ?? "Could not enqueue routine run.",
+        description: body.error ?? copy.routines_testRunFailed,
       });
     }
   }
@@ -319,13 +345,16 @@ function RoutinesPageContent() {
           eventFilter: eventFilter.trim() || "*",
           title:
             eventTitle.trim() ||
-            `On ${eventSource}: ${eventPrompt.trim().slice(0, 60)}`,
+            fillCopy(copy.routines_eventDefaultTitle, {
+              source: eventSource,
+              prompt: eventPrompt.trim().slice(0, 60),
+            }),
           promptTemplate: eventPrompt.trim(),
         }),
       });
       if (!response.ok) {
         const body = await response.json().catch(() => ({}));
-        throw new Error(body.error ?? "Could not create event trigger");
+        throw new Error(body.error ?? copy.routines_eventSaveFailed);
       }
       setEventTitle("");
       setEventPrompt("");
@@ -335,7 +364,7 @@ function RoutinesPageContent() {
       toast({
         type: "error",
         description:
-          err instanceof Error ? err.message : "Could not save event trigger",
+          err instanceof Error ? err.message : copy.routines_eventSaveFailed,
       });
     } finally {
       setEventBusy(false);
@@ -355,7 +384,9 @@ function RoutinesPageContent() {
         await mutateTasks();
         toast({
           type: "success",
-          description: `Checked inbox — ${data.enqueuedCount ?? 0} routine(s) triggered.`,
+          description: fillCopy(copy.routines_eventPollResult, {
+            count: data.enqueuedCount ?? 0,
+          }),
         });
       }
     } finally {
@@ -405,7 +436,7 @@ function RoutinesPageContent() {
       await mutateTasks();
       toast({
         type: "success",
-        description: "Task approved.",
+        description: copy.routines_taskApproved,
       });
     }
   }
@@ -416,18 +447,19 @@ function RoutinesPageContent() {
         <SubpageHeader
           badge={
             <span className="rounded-full border border-[color:var(--hairline)] bg-card px-3 py-1 text-muted-foreground text-xs">
-              {vaultData?.status === "ready" ? "Vault active" : "Preview mode"}
+              {vaultData?.status === "ready"
+                ? copy.routines_badgeVaultActive
+                : copy.routines_badgePreview}
             </span>
           }
         />
 
         <div>
           <h1 className="font-semibold text-2xl tracking-tight">
-            Routines &amp; connections
+            {copy.routines_title}
           </h1>
           <p className="mt-1 text-muted-foreground text-sm">
-            Create recurring briefings, inspect background tasks, and connect
-            your accounts in one tap.
+            {copy.routines_subtitle}
           </p>
         </div>
 
@@ -443,7 +475,9 @@ function RoutinesPageContent() {
             type="button"
           >
             <ClockIcon className="size-4" />
-            Routines ({schedulesData?.schedules.length ?? 0})
+            {fillCopy(copy.routines_tabRoutines, {
+              count: schedulesData?.schedules.length ?? 0,
+            })}
           </button>
           <button
             className={cn(
@@ -456,7 +490,9 @@ function RoutinesPageContent() {
             type="button"
           >
             <LayersIcon className="size-4" />
-            Tasks ({tasksData?.tasks.length ?? 0})
+            {fillCopy(copy.routines_tabTasks, {
+              count: tasksData?.tasks.length ?? 0,
+            })}
           </button>
           <button
             className={cn(
@@ -469,7 +505,9 @@ function RoutinesPageContent() {
             type="button"
           >
             <KeyRoundIcon className="size-4" />
-            Connections ({vaultData?.secrets.length ?? 0})
+            {fillCopy(copy.routines_tabConnections, {
+              count: vaultData?.secrets.length ?? 0,
+            })}
           </button>
         </div>
 
@@ -506,7 +544,9 @@ function RoutinesPageContent() {
               onSubmit={handleCreateRoutine}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-semibold text-[15px]">New routine</h2>
+                <h2 className="font-semibold text-[15px]">
+                  {copy.routines_newHeading}
+                </h2>
                 <span
                   className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-medium text-[11px] text-emerald-700 dark:text-emerald-300"
                   data-testid="quiet-checkin-badge"
@@ -518,7 +558,7 @@ function RoutinesPageContent() {
 
               <label className="block space-y-1.5 text-sm">
                 <span className="text-muted-foreground text-xs">
-                  When to run ({timezone})
+                  {fillCopy(copy.routines_whenLabel, { timezone })}
                 </span>
                 <select
                   className="min-h-11 w-full rounded-xl border border-[color:var(--hairline)] bg-background px-3 text-[16px] text-foreground"
@@ -532,8 +572,8 @@ function RoutinesPageContent() {
                   value={scheduleChoice}
                 >
                   {SCHEDULE_OPTIONS.map((opt) => (
-                    <option key={opt.label} value={opt.cron}>
-                      {opt.label}
+                    <option key={opt.labelKey} value={opt.cron}>
+                      {copy[opt.labelKey]}
                     </option>
                   ))}
                 </select>
@@ -543,7 +583,7 @@ function RoutinesPageContent() {
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="block space-y-1.5 text-sm">
                     <span className="text-muted-foreground text-xs">
-                      Custom 5-field cron schedule
+                      {copy.routines_customCronLabel}
                     </span>
                     <input
                       className="min-h-11 w-full rounded-xl border border-[color:var(--hairline)] bg-background px-3 font-mono text-[16px] text-foreground"
@@ -555,7 +595,7 @@ function RoutinesPageContent() {
                   </label>
                   <label className="block space-y-1.5 text-sm">
                     <span className="text-muted-foreground text-xs">
-                      Time zone
+                      {copy.routines_timezoneLabel}
                     </span>
                     <input
                       className="min-h-11 w-full rounded-xl border border-[color:var(--hairline)] bg-background px-3 text-[16px] text-foreground"
@@ -570,12 +610,12 @@ function RoutinesPageContent() {
 
               <label className="block space-y-1.5 text-sm">
                 <span className="text-muted-foreground text-xs">
-                  Instructions for the assistant
+                  {copy.routines_instructionsLabel}
                 </span>
                 <textarea
                   className="min-h-24 w-full rounded-xl border border-[color:var(--hairline)] bg-background p-3 text-[16px] text-foreground"
                   onChange={(e) => setPrompt(e.target.value)}
-                  placeholder="e.g. Summarise today's calendar and top priorities in 5 bullet points."
+                  placeholder={copy.routines_instructionsPlaceholder}
                   required
                   value={prompt}
                 />
@@ -588,14 +628,14 @@ function RoutinesPageContent() {
                   type="submit"
                 >
                   <PlusIcon className="size-4" />
-                  Save routine
+                  {copy.routines_saveButton}
                 </button>
               </div>
             </form>
 
             {(schedulesData?.schedules ?? []).length === 0 ? (
               <p className="rounded-2xl border border-[color:var(--hairline)] bg-card p-6 text-center text-muted-foreground text-sm">
-                No routines saved yet. Pick a preset above or create your own.
+                {copy.routines_empty}
               </p>
             ) : (
               <div className="divide-y divide-[color:var(--hairline)] rounded-2xl border border-[color:var(--hairline)] bg-card">
@@ -604,7 +644,7 @@ function RoutinesPageContent() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium text-foreground text-sm">
-                          {describeCron(job.cronExpression)}
+                          {describeCron(copy, job.cronExpression)}
                         </span>
                         <span className="text-muted-foreground text-xs">
                           {job.timezone}
@@ -617,7 +657,9 @@ function RoutinesPageContent() {
                               : "bg-muted text-muted-foreground"
                           )}
                         >
-                          {job.enabled ? "Active" : "Paused"}
+                          {job.enabled
+                            ? copy.routines_statusActive
+                            : copy.routines_statusPaused}
                         </span>
                       </div>
                       <div className="flex items-center gap-1.5">
@@ -627,11 +669,13 @@ function RoutinesPageContent() {
                           type="button"
                         >
                           <PlayIcon className="size-3.5" />
-                          Test run
+                          {copy.routines_testRun}
                         </button>
                         <button
                           aria-label={
-                            job.enabled ? "Pause routine" : "Resume routine"
+                            job.enabled
+                              ? copy.routines_pauseAria
+                              : copy.routines_resumeAria
                           }
                           className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-[color:var(--hairline)] px-3.5 text-xs hover:bg-muted"
                           onClick={() =>
@@ -640,10 +684,12 @@ function RoutinesPageContent() {
                           type="button"
                         >
                           <PauseIcon className="size-3.5" />
-                          {job.enabled ? "Pause" : "Resume"}
+                          {job.enabled
+                            ? copy.routines_pause
+                            : copy.routines_resume}
                         </button>
                         <button
-                          aria-label="Delete routine"
+                          aria-label={copy.routines_deleteAria}
                           className="inline-flex size-11 items-center justify-center rounded-full text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                           onClick={() => handleDeleteRoutine(job.id)}
                           type="button"
@@ -679,11 +725,12 @@ function RoutinesPageContent() {
                       </p>
                     )}
                     <p className="text-muted-foreground text-xs tabular-nums">
-                      Next window: {new Date(job.nextRunAt).toLocaleString()} ·
-                      Last run:{" "}
-                      {job.lastRunAt
-                        ? new Date(job.lastRunAt).toLocaleString()
-                        : "never"}
+                      {fillCopy(copy.routines_nextWindow, {
+                        next: new Date(job.nextRunAt).toLocaleString(locale),
+                        last: job.lastRunAt
+                          ? new Date(job.lastRunAt).toLocaleString(locale)
+                          : copy.routines_lastRunNever,
+                      })}
                     </p>
                   </article>
                 ))}
@@ -722,7 +769,7 @@ function RoutinesPageContent() {
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="block space-y-1.5 text-sm">
                     <span className="text-muted-foreground text-xs">
-                      Source
+                      {copy.routines_eventSourceLabel}
                     </span>
                     <select
                       className="min-h-11 w-full rounded-xl border border-[color:var(--hairline)] bg-background px-3 text-[15px] text-foreground"
@@ -762,7 +809,7 @@ function RoutinesPageContent() {
                         ]
                       ).map((item) => (
                         <option key={item.source} value={item.source}>
-                          {item.label[locale]} ({item.status})
+                          {`${item.label[locale]} (${copy[EVENT_STATUS_KEYS[item.status]] ?? item.status})`}
                         </option>
                       ))}
                     </select>
@@ -776,7 +823,7 @@ function RoutinesPageContent() {
                       className="min-h-11 w-full rounded-xl border border-[color:var(--hairline)] bg-background px-3 font-mono text-[15px] text-foreground"
                       data-testid="event-trigger-filter-input"
                       onChange={(e) => setEventFilter(e.target.value)}
-                      placeholder="from:x.ai or *"
+                      placeholder={copy.routines_eventFilterPlaceholder}
                       value={eventFilter}
                     />
                   </label>
@@ -784,25 +831,25 @@ function RoutinesPageContent() {
 
                 <label className="block space-y-1.5 text-sm">
                   <span className="text-muted-foreground text-xs">
-                    Title (optional)
+                    {copy.routines_eventTitleLabel}
                   </span>
                   <input
                     className="min-h-11 w-full rounded-xl border border-[color:var(--hairline)] bg-background px-3 text-[15px] text-foreground"
                     onChange={(e) => setEventTitle(e.target.value)}
-                    placeholder="e.g. Draft reply when x.ai emails me"
+                    placeholder={copy.routines_eventTitlePlaceholder}
                     value={eventTitle}
                   />
                 </label>
 
                 <label className="block space-y-1.5 text-sm">
                   <span className="text-muted-foreground text-xs">
-                    Instructions when triggered
+                    {copy.routines_eventInstructionsLabel}
                   </span>
                   <textarea
                     className="min-h-20 w-full rounded-xl border border-[color:var(--hairline)] bg-background p-3 text-[15px] text-foreground"
                     data-testid="event-trigger-prompt-input"
                     onChange={(e) => setEventPrompt(e.target.value)}
-                    placeholder="Summarize the incoming email and prepare a short unsent reply draft if needed."
+                    placeholder={copy.routines_eventInstructionsPlaceholder}
                     required
                     value={eventPrompt}
                   />
@@ -834,7 +881,9 @@ function RoutinesPageContent() {
                             {trig.title}
                           </span>
                           <span className="font-mono text-muted-foreground text-xs">
-                            filter: {trig.eventFilter}
+                            {fillCopy(copy.routines_eventFilterPrefix, {
+                              filter: trig.eventFilter,
+                            })}
                           </span>
                         </div>
                         <div className="flex items-center gap-1.5">
@@ -845,10 +894,12 @@ function RoutinesPageContent() {
                             }
                             type="button"
                           >
-                            {trig.enabled ? "Pause" : "Resume"}
+                            {trig.enabled
+                              ? copy.routines_pause
+                              : copy.routines_resume}
                           </button>
                           <button
-                            aria-label="Delete event trigger"
+                            aria-label={copy.routines_eventDeleteAria}
                             className="inline-flex size-9 items-center justify-center rounded-full text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                             onClick={() => handleDeleteEventTrigger(trig.id)}
                             type="button"
@@ -873,20 +924,17 @@ function RoutinesPageContent() {
             {tasksData?.status === "setup_required" && (
               <div className="rounded-2xl border border-[color:var(--hairline)] bg-card p-4 text-sm">
                 <p className="font-medium text-foreground">
-                  Background task storage isn&apos;t connected on this preview
-                  database yet
+                  {copy.routines_tasksSetupTitle}
                 </p>
                 <p className="mt-1 text-muted-foreground text-xs">
-                  Normal chat works as usual. Persistent background runs unlock
-                  once the optional task tables are enabled on an isolated
-                  database.
+                  {copy.routines_tasksSetupBody}
                 </p>
               </div>
             )}
 
             {(tasksData?.tasks ?? []).length === 0 ? (
               <p className="rounded-2xl border border-[color:var(--hairline)] bg-card p-6 text-center text-muted-foreground text-sm">
-                No background tasks running right now.
+                {copy.routines_tasksEmpty}
               </p>
             ) : (
               <div className="divide-y divide-[color:var(--hairline)] rounded-2xl border border-[color:var(--hairline)] bg-card">
@@ -898,7 +946,7 @@ function RoutinesPageContent() {
                           {task.title}
                         </h3>
                         <span className="rounded-full bg-muted px-2.5 py-0.5 font-medium text-xs">
-                          {task.status.replace(/_/g, " ")}
+                          {taskStatusLabel(copy, task.status)}
                         </span>
                       </div>
                       <div className="flex items-center gap-2">
@@ -909,7 +957,7 @@ function RoutinesPageContent() {
                             type="button"
                           >
                             <PlayIcon className="size-3.5" />
-                            Approve
+                            {copy.routines_taskApprove}
                           </button>
                         )}
                         {(task.status === "queued" ||
@@ -921,7 +969,7 @@ function RoutinesPageContent() {
                             type="button"
                           >
                             <XCircleIcon className="size-3.5" />
-                            Cancel
+                            {copy.routines_taskCancel}
                           </button>
                         )}
                       </div>
@@ -951,12 +999,10 @@ function RoutinesPageContent() {
           <div className="space-y-4">
             <div className="rounded-2xl border border-[color:var(--hairline)] bg-card p-4 text-sm">
               <p className="font-medium text-foreground">
-                Included automatically — no API keys needed
+                {copy.routines_vaultIncludedTitle}
               </p>
               <p className="mt-1 text-muted-foreground text-xs">
-                Everyday &amp; Detailed Chat, Web Search, Voice Dictation, Live
-                Speech, and Image Studio all work out of the box with your
-                sign-in.
+                {copy.routines_vaultIncludedBody}
               </p>
             </div>
 
@@ -964,22 +1010,21 @@ function RoutinesPageContent() {
               <div className="flex flex-wrap items-center justify-between gap-3 p-4">
                 <div className="min-w-0 flex-1 space-y-0.5">
                   <p className="font-semibold text-[15px] text-foreground">
-                    Google Gmail, Calendar &amp; Drive
+                    {copy.routines_googleTitle}
                   </p>
                   <p className="text-muted-foreground text-xs">
-                    One-tap Google sign-in · read &amp; unsent drafts only,
-                    never sends without your approval.
+                    {copy.routines_googleBody}
                   </p>
                 </div>
                 {connectorsLoading ? (
                   <span className="rounded-full bg-muted px-3 py-1 text-muted-foreground text-xs">
-                    Checking…
+                    {copy.routines_checking}
                   </span>
                 ) : googleConnected ? (
                   <div className="flex items-center gap-2">
                     <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-1 font-medium text-emerald-700 text-xs dark:text-emerald-300">
                       <CheckCircle2Icon className="size-3.5" />
-                      Connected
+                      {copy.routines_connected}
                     </span>
                     <button
                       className="min-h-11 rounded-full border border-[color:var(--hairline)] px-3.5 text-muted-foreground text-xs hover:bg-muted hover:text-foreground"
@@ -996,7 +1041,7 @@ function RoutinesPageContent() {
                       }}
                       type="button"
                     >
-                      Disconnect
+                      {copy.routines_disconnect}
                     </button>
                   </div>
                 ) : googleSignInReady ? (
@@ -1006,7 +1051,7 @@ function RoutinesPageContent() {
                     rel="noopener noreferrer"
                     target="_blank"
                   >
-                    Connect Google
+                    {copy.routines_connectGoogle}
                   </a>
                 ) : (
                   <button
@@ -1014,7 +1059,7 @@ function RoutinesPageContent() {
                     disabled
                     type="button"
                   >
-                    Connect Google
+                    {copy.routines_connectGoogle}
                   </button>
                 )}
               </div>
@@ -1022,20 +1067,20 @@ function RoutinesPageContent() {
               <div className="flex flex-wrap items-center justify-between gap-3 p-4">
                 <div className="min-w-0 flex-1 space-y-0.5">
                   <p className="font-semibold text-[15px] text-foreground">
-                    GitHub Pull Requests{" "}
+                    {copy.routines_githubTitle}{" "}
                     <span className="font-normal text-muted-foreground text-xs">
-                      (optional)
+                      {copy.routines_optional}
                     </span>
                   </p>
                   <p className="text-muted-foreground text-xs">
-                    Read PRs &amp; issues and prepare unpublished draft reviews.
+                    {copy.routines_githubBody}
                   </p>
                 </div>
                 {githubConnected ? (
                   <div className="flex items-center gap-2">
                     <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-1 font-medium text-emerald-700 text-xs dark:text-emerald-300">
                       <CheckCircle2Icon className="size-3.5" />
-                      Connected
+                      {copy.routines_connected}
                     </span>
                     <button
                       className="min-h-11 rounded-full border border-[color:var(--hairline)] px-3.5 text-muted-foreground text-xs hover:bg-muted hover:text-foreground"
@@ -1052,7 +1097,7 @@ function RoutinesPageContent() {
                       }}
                       type="button"
                     >
-                      Disconnect
+                      {copy.routines_disconnect}
                     </button>
                   </div>
                 ) : (
@@ -1060,7 +1105,7 @@ function RoutinesPageContent() {
                     className="inline-flex min-h-11 shrink-0 items-center rounded-full border border-[color:var(--hairline)] bg-background px-4 font-medium text-foreground text-xs transition-colors hover:bg-muted"
                     href="/setup"
                   >
-                    Setup checklist
+                    {copy.routines_setupChecklist}
                   </Link>
                 )}
               </div>

@@ -640,6 +640,14 @@ test("EN/TR: dictionary complete; every picker, reason, effort and Setup row key
   }
   keys.add("setupRow_gcp_spend_ready_no_budget");
   keys.add("setupRow_budget_alert_unknown");
+  // Phase 3c: every Skills and Routines page label.
+  const pageKeys = Object.keys(uiCopy.en).filter((k) =>
+    /^(routines|skills)_/.test(k)
+  );
+  assert.ok(pageKeys.length >= 80, `only ${pageKeys.length} page keys`);
+  for (const key of pageKeys) {
+    keys.add(key);
+  }
   for (const key of keys) {
     const en = copyText(uiCopy.en, key);
     const tr = copyText(uiCopy.tr, key);

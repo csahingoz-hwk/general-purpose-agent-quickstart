@@ -5,7 +5,9 @@ import { useState } from "react";
 import useSWR from "swr";
 import { SubpageHeader } from "@/components/chat/subpage-header";
 import { toast } from "@/components/chat/toast";
+import { useUiLocale } from "@/hooks/use-ui-locale";
 import type { SkillItem } from "@/lib/skills/library";
+import { fillCopy } from "@/lib/ui-copy";
 import { fetcher } from "@/lib/utils";
 
 export default function SkillsPage() {
@@ -14,6 +16,8 @@ export default function SkillsPage() {
   const [description, setDescription] = useState("");
   const [instructions, setInstructions] = useState("");
   const [saving, setSaving] = useState(false);
+  const { copy } = useUiLocale();
+  const [subtitleBefore, subtitleAfter] = copy.skills_subtitle.split("{code}");
 
   const { data, mutate } = useSWR<{ skills: SkillItem[] }>(
     `${basePath}/api/skills`,
@@ -45,18 +49,18 @@ export default function SkillsPage() {
       });
       if (!response.ok) {
         const body = await response.json().catch(() => ({}));
-        throw new Error(body.error ?? "Could not save skill");
+        throw new Error(body.error ?? copy.skills_saveFailed);
       }
       setName("");
       setDescription("");
       setInstructions("");
       await mutate();
-      toast({ type: "success", description: "Skill saved to library." });
+      toast({ type: "success", description: copy.skills_saved });
     } catch (err) {
       toast({
         type: "error",
         description:
-          err instanceof Error ? err.message : "Could not save skill",
+          err instanceof Error ? err.message : copy.skills_saveFailed,
       });
     } finally {
       setSaving(false);
@@ -80,12 +84,12 @@ export default function SkillsPage() {
 
         <div>
           <h1 className="font-semibold text-2xl tracking-tight">
-            Skills library
+            {copy.skillsLibrary}
           </h1>
           <p className="mt-1 text-muted-foreground text-sm">
-            Reusable playbooks loaded only when you include{" "}
-            <code className="font-mono text-xs">@skill:name</code> in a message,
-            keeping everyday chat fast and lean.
+            {subtitleBefore}
+            <code className="font-mono text-xs">@skill:name</code>
+            {subtitleAfter}
           </p>
         </div>
 
@@ -101,7 +105,7 @@ export default function SkillsPage() {
                     </code>
                     {skill.builtIn && (
                       <span className="rounded-full border border-[color:var(--hairline)] px-2 py-0.5 text-muted-foreground text-xs">
-                        Built-in
+                        {copy.skills_builtIn}
                       </span>
                     )}
                   </div>
@@ -112,17 +116,21 @@ export default function SkillsPage() {
                         navigator.clipboard?.writeText(`@skill:${skill.slug} `);
                         toast({
                           type: "success",
-                          description: `Copied @skill:${skill.slug}`,
+                          description: fillCopy(copy.skills_copied, {
+                            mention: `@skill:${skill.slug}`,
+                          }),
                         });
                       }}
                       type="button"
                     >
                       <CopyIcon className="size-3.5" />
-                      Copy
+                      {copy.skills_copy}
                     </button>
                     {!skill.builtIn && (
                       <button
-                        aria-label={`Delete ${skill.name}`}
+                        aria-label={fillCopy(copy.skills_deleteAria, {
+                          name: skill.name,
+                        })}
                         className="inline-flex size-11 items-center justify-center rounded-full text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                         onClick={() => handleDelete(skill.slug)}
                         type="button"
@@ -137,7 +145,7 @@ export default function SkillsPage() {
                 </p>
                 <details className="pt-0.5 text-xs">
                   <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
-                    Show instructions
+                    {copy.skills_showInstructions}
                   </summary>
                   <p className="mt-2 whitespace-pre-wrap rounded-xl bg-muted/40 p-3 text-foreground">
                     {skill.instructions}
@@ -152,33 +160,41 @@ export default function SkillsPage() {
           className="space-y-4 rounded-2xl border border-[color:var(--hairline)] bg-card p-4"
           onSubmit={handleSave}
         >
-          <h2 className="font-semibold text-[15px]">New custom skill</h2>
+          <h2 className="font-semibold text-[15px]">
+            {copy.skills_newHeading}
+          </h2>
           <label className="block space-y-1.5 text-sm">
-            <span className="text-muted-foreground text-xs">Name</span>
+            <span className="text-muted-foreground text-xs">
+              {copy.skills_nameLabel}
+            </span>
             <input
               className="min-h-11 w-full rounded-xl border border-[color:var(--hairline)] bg-background px-3 text-[16px] text-foreground"
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Close Checklist"
+              placeholder={copy.skills_namePlaceholder}
               required
               value={name}
             />
           </label>
           <label className="block space-y-1.5 text-sm">
-            <span className="text-muted-foreground text-xs">Summary</span>
+            <span className="text-muted-foreground text-xs">
+              {copy.skills_summaryLabel}
+            </span>
             <input
               className="min-h-11 w-full rounded-xl border border-[color:var(--hairline)] bg-background px-3 text-[16px] text-foreground"
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="One-line summary of when to use this playbook"
+              placeholder={copy.skills_summaryPlaceholder}
               required
               value={description}
             />
           </label>
           <label className="block space-y-1.5 text-sm">
-            <span className="text-muted-foreground text-xs">Instructions</span>
+            <span className="text-muted-foreground text-xs">
+              {copy.skills_instructionsLabel}
+            </span>
             <textarea
               className="min-h-24 w-full rounded-xl border border-[color:var(--hairline)] bg-background p-3 text-[16px] text-foreground"
               onChange={(e) => setInstructions(e.target.value)}
-              placeholder="Step-by-step guidance applied when @skill:name is used…"
+              placeholder={copy.skills_instructionsPlaceholder}
               required
               value={instructions}
             />
@@ -190,7 +206,7 @@ export default function SkillsPage() {
               type="submit"
             >
               <PlusIcon className="size-4" />
-              Save skill
+              {copy.skills_saveButton}
             </button>
           </div>
         </form>
