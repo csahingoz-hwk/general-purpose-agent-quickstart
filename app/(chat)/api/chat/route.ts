@@ -34,8 +34,7 @@ import {
   budgetModelMessages,
   DEFAULT_REPLY_TOKENS,
   estimateToolSchemaTokens,
-  followUpBudget,
-  GROQ_TOOL_TURN_BUDGET,
+  FALLBACK_REQUEST_BUDGET,
 } from "@/lib/ai/context/budget";
 import {
   parseReplyErrorRef,
@@ -67,7 +66,6 @@ import {
   chatModels,
   getCapabilities,
   getModelDisplayName,
-  SYNTHETIC_SDK7_FIXTURE_MODELS,
 } from "@/lib/ai/models";
 import { createMultiSearchRecoveryStream } from "@/lib/ai/multi-search-fallback";
 import { systemPrompt } from "@/lib/ai/prompts";
@@ -76,7 +74,6 @@ import {
   COPILOT_HAIKU,
   copilotFallbackEnabled,
   isPremiumModel,
-  isSyntheticSdk7FixtureMode,
   premiumModels,
   webSearchLane,
 } from "@/lib/ai/routing/catalog";
@@ -219,7 +216,7 @@ function sanitizeToolCallIds(messages: ChatMessage[]): ChatMessage[] {
 
 /**
  * Earlier web-search results are untrusted, can be large and are provider-
- * executed (AI Gateway ran them), so they are never replayed to the model: the
+ * executed (Vertex grounding ran them), so they are never replayed to the model: the
  * assistant's own cited answer in the same message carries what mattered. The
  * stored parts stay complete for the UI.
  */
@@ -307,24 +304,23 @@ export async function POST(request: Request) {
     // Phase 3: the chat's model choice (§5.2). A catalogue entry that can't
     // run right now (Mac lanes before Phase 5) falls back at once to Auto
     // with a visible note (§5.4 rule 3); the owner's pick stays saved.
-    const fixtureMode = isSyntheticSdk7FixtureMode();
     const catalogAvailability = computeModelAvailability({
       vertexReady: availability.status === "ready",
       copilotReady: copilotFallbackEnabled(),
       macBridgeOnline: isMacModelBridgeOnline(),
     });
-    const unavailableChoice = fixtureMode
-      ? null
-      : resolveUnavailableChoice(selectedChatModel, catalogAvailability);
+    const unavailableChoice = resolveUnavailableChoice(
+      selectedChatModel,
+      catalogAvailability
+    );
     const choiceId = unavailableChoice
       ? AUTO_ROUTING_MODEL_ID
       : selectedChatModel;
     const isAutoChoice = choiceId === AUTO_ROUTING_MODEL_ID;
     const choiceEffort = normalizeEffort(choiceId, selectedEffort);
-    const savedModelId =
-      !fixtureMode && isPickable(selectedChatModel, "chat")
-        ? selectedChatModel
-        : null;
+    const savedModelId = isPickable(selectedChatModel, "chat")
+      ? selectedChatModel
+      : null;
     const savedEffort = savedModelId
       ? normalizeEffort(savedModelId, selectedEffort)
       : null;
@@ -403,14 +399,12 @@ export async function POST(request: Request) {
             .listJournalEntries({ userId: session.user.id, limit: 25 })
             .catch(() => [])
         : Promise.resolve([]),
-      isSyntheticSdk7FixtureMode()
-        ? Promise.resolve(undefined)
-        : resolveLiveCapabilityManifest({
-            userId: session.user.id,
-            isGuest: !isOwnerUser,
-            webSearchAvailable: webSearchLane(chatModel),
-            skipLiveProbe: true,
-          }),
+      resolveLiveCapabilityManifest({
+        userId: session.user.id,
+        isGuest: !isOwnerUser,
+        webSearchAvailable: webSearchLane(chatModel),
+        skipLiveProbe: true,
+      }),
       approvalPrefsStore
         ? approvalPrefsStore.getSettings(session.user.id).catch(() => ({
             userId: session.user.id,
@@ -427,7 +421,7 @@ export async function POST(request: Request) {
       approvalPrefsStore
         ? approvalPrefsStore.listToolRules(session.user.id).catch(() => [])
         : Promise.resolve([]),
-      isOwnerUser && !isSyntheticSdk7FixtureMode()
+      isOwnerUser
         ? resolveThreadSummaryStore()
             .getSummary({ chatId: id, userId: session.user.id })
             .catch(() => null)
@@ -586,9 +580,7 @@ export async function POST(request: Request) {
     })();
     persistUserTurnPromise.catch(() => null);
 
-    const modelConfig =
-      chatModels.find((m) => m.id === chatModel) ??
-      SYNTHETIC_SDK7_FIXTURE_MODELS.find((m) => m.id === chatModel);
+    const modelConfig = chatModels.find((m) => m.id === chatModel);
     const modelCapabilities = getCapabilities();
     const capabilities = modelCapabilities[chatModel];
     const supportsTools = capabilities?.tools === true;
@@ -633,7 +625,7 @@ export async function POST(request: Request) {
       baseEffort: isAutoChoice
         ? modelConfig?.reasoningEffort
         : (choiceEffort ?? modelConfig?.reasoningEffort),
-      explicitChoice: !isAutoChoice && !fixtureMode,
+      explicitChoice: !isAutoChoice,
     });
     chatModel = turnEscalation.modelId;
     const effectiveReasoningEffort = turnEscalation.reasoningEffort;
@@ -672,7 +664,7 @@ export async function POST(request: Request) {
                 })
                 .catch((): ProfileFact | null => null)
           : Promise.resolve(null),
-        isOwnerUser && !isSyntheticSdk7FixtureMode()
+        isOwnerUser
           ? syncThreadSummary({
               chatId: id,
               userId: session.user.id,
@@ -838,17 +830,13 @@ export async function POST(request: Request) {
     const replySystemPrompt = continueReply
       ? `${baseReplySystemPrompt}\n\nCONTINUATION: The user pressed Continue because your previous reply was cut off. Resume exactly where your previous assistant message ends, mid-sentence if needed, in the same language and format. Do not repeat, summarise or re-introduce anything already written. No preamble.`
       : baseReplySystemPrompt;
-    // A single text step may use most of the budget; a tool call and a
-    // follow-up must share a minute on Groq's limited free account.
     const replyTokens = premium?.outputLimit ?? DEFAULT_REPLY_TOKENS;
     // `inferenceBudget` is the input-side compaction target; the reply
     // allowance (the model's real output ceiling) is added on top so a large
     // output allowance never squeezes the conversation history.
     const requestBudget = premium
       ? premium.inferenceBudget + replyTokens
-      : requestedTools.length > 0
-        ? GROQ_TOOL_TURN_BUDGET
-        : 7000;
+      : FALLBACK_REQUEST_BUDGET;
     const availablePremium = [
       ...availability.models.map((model) => model.id).filter(isPremiumModel),
       ...(copilotFallbackEnabled() ? [COPILOT_HAIKU] : []),
@@ -1252,7 +1240,6 @@ export async function POST(request: Request) {
           if (prepared.tooLarge) {
             throw new Error("chat_context_budget");
           }
-          let firstCallTokens = 0;
           let stepStartedAtMs = Date.now();
           let emittedTaskStepIndex = 0;
           const stepLabels: Record<string, string> = {
@@ -1324,15 +1311,8 @@ export async function POST(request: Request) {
                 toolCount: activeTools.length,
                 toolSchemaTokens,
                 maxOutputTokens: replyTokens,
-                // Groq lane: the follow-up shares the minute with the first call.
-                requestBudget:
-                  !premium && stepNumber > 0 && firstCallTokens > 0
-                    ? followUpBudget(firstCallTokens)
-                    : requestBudget,
+                requestBudget,
               });
-              if (stepNumber === 0) {
-                firstCallTokens = next.estimatedRequestTokens;
-              }
               if (next.tooLarge) {
                 throw new Error("chat_context_budget");
               }

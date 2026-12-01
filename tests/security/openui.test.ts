@@ -295,5 +295,8 @@ test("ten grounded EN/TR visuals parse and the live model spend is zero", () => 
       assert.ok(row.components.includes(name), `${row.prompt} missing ${name}`);
     }
   }
-  assert.ok(report.terraEstimateUsd > report.lunaEstimateUsd);
+  // Visuals run on the subscription lane: nothing is spent.
+  assert.equal(report.spentUsd, 0);
+  assert.ok(report.estimatedInputTokens > 0);
+  assert.ok(report.estimatedOutputTokens > 0);
 });

@@ -30,7 +30,6 @@ import {
   chatModels,
   DEFAULT_CHAT_MODEL,
   ESCALATED_RESEARCH_MODEL,
-  SYNTHETIC_SDK7_FIXTURE_MODELS,
 } from "../../lib/ai/models";
 import { COPILOT_HAIKU, HYDROGEN, NEON } from "../../lib/ai/routing/catalog";
 import { createUsageLedger } from "../../lib/ai/routing/ledger";
@@ -305,7 +304,7 @@ test("Bug 2: Hydrogen 429 RESOURCE_EXHAUSTED falls back to Neon (and Copilot Hai
           },
         });
       },
-      { gateway: false, vertexSearch: true, retryDelayMs: 5 }
+      { vertexSearch: true, retryDelayMs: 5 }
     );
 
     const text = await readStreamText(routed, question);
@@ -359,7 +358,7 @@ test("Bug 2: Hydrogen 429 RESOURCE_EXHAUSTED falls back to Neon (and Copilot Hai
             ),
         });
       },
-      { gateway: false, vertexSearch: true, retryDelayMs: 5 }
+      { vertexSearch: true, retryDelayMs: 5 }
     );
 
     const text = await readStreamText(routed, question);
@@ -418,7 +417,7 @@ test("Bug 2: Bare Error wrapping a 429/transient cause preserves diagnostics, re
             ),
         });
       },
-      { gateway: false, vertexSearch: true, retryDelayMs: 5 }
+      { vertexSearch: true, retryDelayMs: 5 }
     );
     const text = await readStreamText(routed, question);
     assert.equal(text, "Neon üzerinden başarıyla tamamlandı.");
@@ -481,7 +480,7 @@ test("Bug 2: Bare Error wrapping a 429/transient cause preserves diagnostics, re
             });
           },
         }) as unknown as LanguageModelV4,
-      { gateway: false, vertexSearch: true, retryDelayMs: 5 }
+      { vertexSearch: true, retryDelayMs: 5 }
     );
 
     const text = await readStreamText(routed, question);
@@ -520,7 +519,7 @@ test("Bug 2: Bare Error wrapping a 429/transient cause preserves diagnostics, re
             return Promise.reject(permError);
           },
         }) as unknown as LanguageModelV4,
-      { gateway: false, vertexSearch: true, retryDelayMs: 5 }
+      { vertexSearch: true, retryDelayMs: 5 }
     );
 
     let caught: unknown = null;
@@ -584,7 +583,7 @@ test("Bug 2: Bare Error wrapping a 429/transient cause preserves diagnostics, re
             )
           ),
       }),
-    { gateway: false, vertexSearch: true, retryDelayMs: 5 }
+    { vertexSearch: true, retryDelayMs: 5 }
   );
 
   const uiStream = createUIMessageStream<ChatMessage>({
@@ -848,11 +847,24 @@ test("Bug 4: Composer model picker displays Otomatik / Auto by default, reflects
   assert.equal(manualNeon?.label, "Gemini 4 Neon");
   assert.equal(manualNeon?.isAuto, false);
 
-  // Non-Vertex CI fixture models preserve their exact names ("Everyday chat" / "Detailed chat")
-  const fixtureModels = SYNTHETIC_SDK7_FIXTURE_MODELS.slice(2);
+  // Models outside the Vertex pair keep their exact display names
+  const otherModels = [
+    {
+      id: "synthetic-everyday",
+      name: "Everyday chat",
+      provider: "synthetic",
+      description: "Synthetic picker entry",
+    },
+    {
+      id: "synthetic-detailed",
+      name: "Detailed chat",
+      provider: "synthetic",
+      description: "Synthetic picker entry",
+    },
+  ];
   const fixtureTrigger = resolveModelPickerTriggerState({
-    selectedModelId: "openai/gpt-oss-120b",
-    models: fixtureModels,
+    selectedModelId: "synthetic-detailed",
+    models: otherModels,
     messages: [],
     locale: "en",
   });

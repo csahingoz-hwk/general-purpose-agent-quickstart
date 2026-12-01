@@ -28,8 +28,8 @@ import type { BackgroundTaskRecord } from "./runner";
  *   creates child tasks with `parentTaskId`; children cannot delegate).
  *
  * Web search is a plain function tool over `runServerWebSearch` (Vertex
- * grounding / Firecrawl), because the chat's provider-executed search only
- * exists on the Gateway lane.
+ * grounding / Firecrawl), because the chat's provider-executed search is
+ * tied to a single Vertex model call.
  */
 
 /** The executor journals every call itself; the wrapper must not do it twice. */

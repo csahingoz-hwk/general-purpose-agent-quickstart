@@ -1,28 +1,22 @@
-import { createOpenAI } from "@ai-sdk/openai";
 import type {
   LanguageModelV4,
   LanguageModelV4CallOptions,
   LanguageModelV4StreamPart,
   LanguageModelV4Usage,
 } from "@ai-sdk/provider";
-import { createGateway } from "ai";
 import { z } from "zod";
 import {
   COPILOT_HAIKU,
   HYDROGEN,
   isCopilotFallbackModel,
   isVertexModel,
-  LUNA,
   NEON,
   type PremiumModelId,
   premiumModels,
-  TERRA,
-  WEB_SEARCH_COST_USD,
   WEB_SEARCH_MAX_CALLS,
   WEB_SEARCH_TOOL_ID,
 } from "./catalog";
 import { inputTokenBound } from "./cost";
-import { gatewaySlug } from "./gateway";
 import {
   type Failure,
   failureKind,
@@ -35,32 +29,6 @@ import {
   safeErrorDiagnostic,
 } from "./policy";
 import type { InferenceSession } from "./session";
-
-/** Official API only. No Gateway, web session, hosted tool or provider fallback. */
-export function createPremiumAdapter(
-  key: string,
-  model: PremiumModelId,
-  fetcher: typeof fetch = fetch
-): LanguageModelV4 {
-  return createOpenAI({
-    apiKey: key,
-    baseURL: "https://api.openai.com/v1",
-    fetch: fetcher,
-  }).responses(model);
-}
-
-/**
- * Native AI SDK Gateway provider. Authentication (OIDC request header on Vercel,
- * AI_GATEWAY_API_KEY, or a local OIDC token) is resolved by the provider on every
- * request, so rotating OIDC tokens never need manual handling here. Only the
- * verified provider-prefixed OpenAI slug is ever requested.
- */
-export function createGatewayAdapter(
-  model: PremiumModelId,
-  provider: (id: string) => LanguageModelV4 = createGateway()
-): LanguageModelV4 {
-  return provider(gatewaySlug(model));
-}
 
 const READ_ONLY_FALLBACK_SAFE_TOOLS = new Set<string>([
   "gmailReadMessages",
@@ -122,14 +90,10 @@ export function createRoutedModel(
   session: InferenceSession,
   factory: (id: PremiumModelId) => LanguageModelV4,
   {
-    gateway = false,
     vertexSearch = false,
     retryDelayMs = 120,
-  }: { gateway?: boolean; vertexSearch?: boolean; retryDelayMs?: number } = {}
+  }: { vertexSearch?: boolean; retryDelayMs?: number } = {}
 ): LanguageModelV4 {
-  function isSubscriptionBackedZeroCashModel(model: PremiumModelId): boolean {
-    return isVertexModel(model) || isCopilotFallbackModel(model);
-  }
   function fallbackTargetFor(
     model: PremiumModelId,
     failure: Failure = "transient",
@@ -166,13 +130,7 @@ export function createRoutedModel(
       }
       return null;
     }
-    if (model === COPILOT_HAIKU || model === TERRA) {
-      return null;
-    }
-    // Synthetic unit-test compatibility when createRoutedModel(LUNA, ...) is tested directly:
-    return session.available.includes(TERRA) && !visited?.has(TERRA)
-      ? TERRA
-      : null;
+    return null;
   }
   function options(
     model: PremiumModelId,
@@ -196,35 +154,17 @@ export function createRoutedModel(
                 requestedEffort === "minimal" ||
                 requestedEffort === "none"
               ? "low"
-              : model === HYDROGEN || model === LUNA
-                ? "low"
-                : model === NEON
-                  ? "high"
-                  : "medium";
-    if (isSubscriptionBackedZeroCashModel(model)) {
-      return {
-        ...params,
-        maxOutputTokens,
-        providerOptions: {
-          openai: { reasoningEffort: safeEffort },
-        },
-      };
-    }
+              : model === NEON
+                ? "high"
+                : "low";
+    // Every lane is subscription-backed (Vertex or Copilot). Arbitrary
+    // provider options are replaced; only the effort travels to the adapter
+    // (the adapters read it from the `openai` options key).
     return {
       ...params,
       maxOutputTokens,
       providerOptions: {
-        openai: {
-          // Deliberately override arbitrary provider options; no paid hosted tools,
-          // persistence, premium tiers, 12h cache writes or unbounded reasoning.
-          reasoningEffort: safeEffort,
-          store: false,
-          serviceTier: "default",
-          parallelToolCalls: false,
-          promptCacheOptions: { mode: "implicit", ttl: "30m" },
-        },
-        // Keep routing on OpenAI itself: no silent hop to another host or model.
-        ...(gateway ? { gateway: { only: ["openai"] } } : {}),
+        openai: { reasoningEffort: safeEffort },
       },
     };
   }
@@ -362,9 +302,8 @@ export function createRoutedModel(
       // Only the model's declared context window applies (D8: no hidden caps).
       throw new ModelFailure("context");
     }
-    const allowWebSearchOnModel = isSubscriptionBackedZeroCashModel(model)
-      ? vertexSearch
-      : gateway;
+    const allowWebSearchOnModel =
+      (isVertexModel(model) || isCopilotFallbackModel(model)) && vertexSearch;
     const searchTools =
       params.tools?.filter(
         (tool) => tool.type === "provider" && tool.id === WEB_SEARCH_TOOL_ID
@@ -387,9 +326,9 @@ export function createRoutedModel(
     return session.ledger.begin({ model, fallbackReason });
   }
   /**
-   * AI Gateway runs the search internally and the model keeps writing in the same
-   * call, so searches appear as provider-executed tool calls inside one stream.
-   * Count every attempt (failed searches are not billed, but we never under-count).
+   * Vertex runs Google Search grounding inside the model call, so searches
+   * appear as provider-executed tool calls inside one stream. Count every
+   * attempt so the per-call cap holds.
    */
   function searchCalls(
     parts: readonly { type: string; providerExecuted?: boolean }[]
@@ -415,7 +354,7 @@ export function createRoutedModel(
   }
   return {
     specificationVersion: "v4",
-    provider: "openai.responses",
+    provider: "routed.subscription",
     modelId: initial,
     supportedUrls: {},
     async doGenerate(params) {
@@ -477,16 +416,7 @@ export function createRoutedModel(
               throw new ModelFailure("structured");
             }
           }
-          await session.ledger.settle(
-            id,
-            model,
-            "completed",
-            usage,
-            searches *
-              (isSubscriptionBackedZeroCashModel(model)
-                ? 0
-                : WEB_SEARCH_COST_USD)
-          );
+          await session.ledger.settle(id, model, "completed", usage);
           session.exposed = true;
           if (result.content.some((p) => p.type === "tool-call")) {
             session.toolBoundary = true;
@@ -497,11 +427,7 @@ export function createRoutedModel(
             id,
             model,
             recordedOutcome(model, error),
-            usage,
-            searches *
-              (isSubscriptionBackedZeroCashModel(model)
-                ? 0
-                : WEB_SEARCH_COST_USD)
+            usage
           );
           const decision = next(model, error, params, visited, retriedModels);
           if (decision.kind === "retry") {
@@ -563,7 +489,7 @@ export function createRoutedModel(
                   }
                   if (searchCalls([part]) > 0) {
                     searches++;
-                    // Cancelling the read ends the Gateway-side loop; no new search starts.
+                    // Cancelling the read ends the provider-side loop; no new search starts.
                     if (searches > WEB_SEARCH_MAX_CALLS) {
                       throw new ModelFailure("tool");
                     }
@@ -658,16 +584,7 @@ export function createRoutedModel(
                   }
                   session.exposed = true;
                 }
-                await session.ledger.settle(
-                  id,
-                  model,
-                  "completed",
-                  usage,
-                  searches *
-                    (isSubscriptionBackedZeroCashModel(model)
-                      ? 0
-                      : WEB_SEARCH_COST_USD)
-                );
+                await session.ledger.settle(id, model, "completed", usage);
                 for (const h of held) {
                   controller.enqueue(h);
                 }
@@ -682,11 +599,7 @@ export function createRoutedModel(
                     id,
                     model,
                     recordedOutcome(model, error),
-                    usage,
-                    searches *
-                      (isSubscriptionBackedZeroCashModel(model)
-                        ? 0
-                        : WEB_SEARCH_COST_USD)
+                    usage
                   );
                 }
                 if (cancelled) {

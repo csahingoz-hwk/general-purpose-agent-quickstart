@@ -33,26 +33,10 @@ export async function estimateToolSchemaTokens(
 }
 
 /**
- * Conservative preflight guard for Groq's 8k tokens/minute free-account lane.
- * Deliberately over-estimates JSON/token overhead; provider usage remains
- * authoritative. Only the MODEL'S copy is shortened — DB/UI history is intact.
+ * Request budget used only when a model has no catalogue entry (no lane is
+ * expected to hit this; every chat model is in `premiumModels`).
  */
-export const GROQ_REQUEST_BUDGET = 7200;
-/**
- * Per-call budget for the first call of a tool turn. The tool call and its
- * follow-up share one minute of GROQ_REQUEST_BUDGET, so the first call gets half.
- */
-export const GROQ_TOOL_TURN_BUDGET = GROQ_REQUEST_BUDGET / 2;
-/**
- * Budget for the follow-up call (the written answer after a tool result): what
- * remains of the shared minute after the first call, never less than the first
- * call's own budget. A fixed 3400 here broke weather replies: the longer
- * time/location system prompt plus the tool result no longer fitted, prepareStep
- * threw chat_context_budget and only the weather card was shown.
- */
-export function followUpBudget(firstCallTokens: number) {
-  return Math.max(GROQ_TOOL_TURN_BUDGET, GROQ_REQUEST_BUDGET - firstCallTokens);
-}
+export const FALLBACK_REQUEST_BUDGET = 7200;
 export const DEFAULT_REPLY_TOKENS = 768;
 
 export function estimateModelTokens(value: unknown): number {
@@ -119,7 +103,7 @@ export function budgetModelMessages({
   toolCount,
   toolSchemaTokens = 0,
   maxOutputTokens = DEFAULT_REPLY_TOKENS,
-  requestBudget = GROQ_REQUEST_BUDGET,
+  requestBudget = FALLBACK_REQUEST_BUDGET,
 }: {
   messages: ModelMessage[];
   system: string;

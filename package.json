@@ -24,7 +24,6 @@
     "worker:start": "tsx scripts/build-worker.ts && node --jitless --max-old-space-size=24 --max-semi-space-size=1 .next/worker/scripts/mac-worker.js"
   },
   "dependencies": {
-    "@ai-sdk/openai": "^4.0.0",
     "@ai-sdk/otel": "1.0.165",
     "@ai-sdk/provider": "^4.0.0",
     "@ai-sdk/react": "^4.0.0",

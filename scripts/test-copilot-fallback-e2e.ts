@@ -89,7 +89,7 @@ test("Copilot Claude Haiku 5.5 Fallback E2E (Live Cloud VM + 390x844 iPhone UI: 
         }
         return createCopilotHaikuVmAdapter();
       },
-      { gateway: false, vertexSearch: true }
+      { vertexSearch: true }
     );
 
     const t0 = Date.now();

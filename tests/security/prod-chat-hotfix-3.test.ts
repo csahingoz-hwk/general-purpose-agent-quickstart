@@ -302,7 +302,7 @@ test("Issue 1b: Primary Neon grounded search works end-to-end; when Neon fails (
         }) as typeof fetch,
       });
     },
-    { gateway: false, vertexSearch: true }
+    { vertexSearch: true }
   );
 
   const neonStream = await neonRouted.doStream({
@@ -415,7 +415,7 @@ test("Issue 1b: Primary Neon grounded search works end-to-end; when Neon fails (
         }) as typeof fetch,
       });
     },
-    { gateway: false, vertexSearch: true }
+    { vertexSearch: true }
   );
 
   const fbStream = await fallbackRouted.doStream({

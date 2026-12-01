@@ -28,7 +28,6 @@ import {
   replyForStorage,
   safeUIStream,
 } from "../../lib/ai/conversation-state";
-import { createGroqModel } from "../../lib/ai/groq-model";
 import { createFictionalInbox, demoInbox } from "../../lib/ai/tools/demo-inbox";
 import type { ChatMessage } from "../../lib/types";
 
@@ -98,41 +97,6 @@ test("SDK 7 stateless adapter streams bilingual text and persists one response v
   assert.equal(persisted?.parts.filter((p) => p.type === "text").length, 1);
   assert.equal(outcome, "completed");
   assert.equal(model.doStreamCalls[0].prompt[0].role, "system");
-});
-
-test("Groq adapter remains V4 Chat Completions with SDK 7 and no Gateway/Responses routing", async () => {
-  const urls: string[] = [];
-  const fetcher: typeof fetch = async (input, init) => {
-    urls.push(String(input));
-    const body = JSON.parse(String(init?.body));
-    assert.equal(body.model, "openai/gpt-oss-20b");
-    assert.equal(body.reasoning_effort, "low");
-    assert.equal(body.stream, true);
-    const chunks = [
-      {
-        choices: [
-          { index: 0, delta: { content: "Merhaba" }, finish_reason: null },
-        ],
-      },
-      { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
-    ];
-    return await Promise.resolve(
-      new Response(
-        `${chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("")}data: [DONE]\n\n`,
-        { headers: { "content-type": "text/event-stream" } }
-      )
-    );
-  };
-  const model = createGroqModel("synthetic", "openai/gpt-oss-20b", fetcher);
-  assert.equal(model.specificationVersion, "v4");
-  const result = streamText({
-    model,
-    prompt: "Hello",
-    providerOptions: { openai: { reasoningEffort: "low" } },
-    maxRetries: 0,
-  });
-  assert.equal(await result.text, "Merhaba");
-  assert.deepEqual(urls, ["https://api.groq.com/openai/v1/chat/completions"]);
 });
 
 test("SDK 7 compact tool conversion leaves full persisted UI fixture unchanged", async () => {

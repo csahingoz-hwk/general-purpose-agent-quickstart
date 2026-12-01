@@ -25,7 +25,6 @@ import {
   COPILOT_HAIKU,
   HYDROGEN,
   NEON,
-  TERRA,
   WEB_SEARCH_TOOL_ID,
 } from "../../lib/ai/routing/catalog";
 import { createUsageLedger } from "../../lib/ai/routing/ledger";
@@ -125,7 +124,7 @@ test("Exact owner sentence + 5 TR/EN variants select Gmail read & draft tools, s
 
       const routing = resolveTurnModelAndEffort({
         selectedModelId: HYDROGEN,
-        availableModelIds: [HYDROGEN, NEON, TERRA],
+        availableModelIds: [HYDROGEN, NEON],
         userText: sentence,
         requestedTools: connectedTools,
         baseEffort: "low",
@@ -381,7 +380,7 @@ test("Vertex never mixes googleSearch and functionDeclarations in one request, a
         },
       });
     },
-    { gateway: false, vertexSearch: true }
+    { vertexSearch: true }
   );
 
   const res = streamText({
@@ -585,7 +584,7 @@ test("Owner Decision (No Internal Spend Cap): 60 consecutive turns across Hydrog
             },
           });
         },
-        { gateway: false, vertexSearch: true }
+        { vertexSearch: true }
       );
 
       const res = streamText({

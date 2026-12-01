@@ -16,11 +16,9 @@ import {
   createMultiSearchRecoveryStream,
 } from "../../lib/ai/multi-search-fallback";
 import {
+  COPILOT_HAIKU,
   HYDROGEN,
-  LUNA,
   NEON,
-  TERRA,
-  WEB_SEARCH_COST_USD,
   WEB_SEARCH_TOOL_ID,
 } from "../../lib/ai/routing/catalog";
 import { createUsageLedger } from "../../lib/ai/routing/ledger";
@@ -82,7 +80,7 @@ test("Weather card formats short dates (Wed 18), current conditions icon/descrip
         output: londonWeather,
       },
     ],
-    LUNA,
+    HYDROGEN,
     "2026-11-17T18:00:00.000Z"
   );
 
@@ -114,10 +112,10 @@ test("Weather card formats short dates (Wed 18), current conditions icon/descrip
   assert.deepEqual(dailyTable.rows[1], ["Wed 18", "15°", "8°", "45%"]);
 });
 
-test("4-search Turkish top-earners question completes natively with cited answer and settles 4 searches", async () => {
+test("4-search Turkish top-earners question completes natively with cited answer and settles once at no cash cost", async () => {
   const settled: { outcome: string; extraUsd?: number }[] = [];
   const session: InferenceSession = {
-    available: [LUNA, TERRA],
+    available: [HYDROGEN, COPILOT_HAIKU],
     exposed: false,
     toolBoundary: false,
     fallbackUsed: false,
@@ -182,7 +180,7 @@ test("4-search Turkish top-earners question completes natively with cited answer
   );
 
   const model = createRoutedModel(
-    LUNA,
+    HYDROGEN,
     session,
     () =>
       new MockLanguageModelV4({
@@ -198,7 +196,7 @@ test("4-search Turkish top-earners question completes natively with cited answer
             }),
           }),
       }),
-    { gateway: true }
+    { vertexSearch: true }
   );
 
   const { stream } = await model.doStream({
@@ -238,9 +236,7 @@ test("4-search Turkish top-earners question completes natively with cited answer
   assert.match(text, /En yüksek yıllık kazanca sahip yöneticiler/);
   assert.equal(settled.length, 1);
   assert.equal(settled[0]?.outcome, "completed");
-  assert.ok(
-    Math.abs((settled[0]?.extraUsd ?? 0) - 4 * WEB_SEARCH_COST_USD) < 1e-12
-  );
+  assert.equal(settled[0]?.extraUsd ?? 0, 0);
 });
 
 test("Multi-search recovery stream synthesizes answer with sources and closes dangling search when stream drops", async () => {
@@ -395,7 +391,7 @@ test("Vertex AI Ultra zero pay-per-use routing: ONLY Hydrogen & Neon in chatMode
   // Everyday trivial turn stays on Gemini 4 Hydrogen with fast `low` effort (~1s TTFT)
   const trivial = resolveTurnModelAndEffort({
     selectedModelId: HYDROGEN,
-    availableModelIds: [HYDROGEN, NEON, TERRA],
+    availableModelIds: [HYDROGEN, NEON],
     userText: "Merhaba, nasılsın?",
     requestedTools: [],
     baseEffort: "low",
@@ -407,7 +403,7 @@ test("Vertex AI Ultra zero pay-per-use routing: ONLY Hydrogen & Neon in chatMode
   // Research / multi-search / hard questions auto-escalate Hydrogen -> Neon with medium+ effort
   const escalatedSearch = resolveTurnModelAndEffort({
     selectedModelId: HYDROGEN,
-    availableModelIds: [HYDROGEN, NEON, TERRA],
+    availableModelIds: [HYDROGEN, NEON],
     userText: "En çok kazanan CEO'lar ve yıllık kazançları nelerdir?",
     requestedTools: ["webSearch"],
     baseEffort: "low",
@@ -418,7 +414,7 @@ test("Vertex AI Ultra zero pay-per-use routing: ONLY Hydrogen & Neon in chatMode
 
   const deepProof = resolveTurnModelAndEffort({
     selectedModelId: HYDROGEN,
-    availableModelIds: [HYDROGEN, NEON, TERRA],
+    availableModelIds: [HYDROGEN, NEON],
     userText: "Prove this theorem and find the root cause of the deadlock",
     requestedTools: [],
     baseEffort: "low",
@@ -501,7 +497,7 @@ test("Vertex AI Ultra zero pay-per-use routing: ONLY Hydrogen & Neon in chatMode
     // Korn Ferry firewall blocks BEFORE any network call AND never falls back
     let kfNetworkCalls = 0;
     const kfSession: InferenceSession = {
-      available: [HYDROGEN, NEON, TERRA],
+      available: [HYDROGEN, NEON],
       exposed: false,
       toolBoundary: false,
       fallbackUsed: false,
@@ -528,7 +524,7 @@ test("Vertex AI Ultra zero pay-per-use routing: ONLY Hydrogen & Neon in chatMode
                 return Promise.reject(new Error("must_not_fallback_on_kf"));
               },
             }),
-      { gateway: true, vertexSearch: true }
+      { vertexSearch: true }
     );
 
     await assert.rejects(async () => {
@@ -569,11 +565,11 @@ test("Vertex AI Ultra zero pay-per-use routing: ONLY Hydrogen & Neon in chatMode
   }
 
   // Zero automatic fallback on Vertex AI models: neither Neon nor Hydrogen
-  // silently switches to Terra, Luna, or any paid Gateway model on failure.
+  // silently switches to a retired paid model on failure.
   for (const primary of [NEON, HYDROGEN] as const) {
     const hopOrder: string[] = [];
     const noFallbackSession: InferenceSession = {
-      available: [HYDROGEN, NEON, TERRA, LUNA],
+      available: [HYDROGEN, NEON],
       exposed: false,
       toolBoundary: false,
       fallbackUsed: false,
@@ -594,7 +590,7 @@ test("Vertex AI Ultra zero pay-per-use routing: ONLY Hydrogen & Neon in chatMode
             ),
         });
       },
-      { gateway: false, vertexSearch: true }
+      { vertexSearch: true }
     );
     await assert.rejects(async () => {
       const res = await noFallbackModel.doStream({
@@ -644,8 +640,8 @@ test("Zero-wait Vertex ledger, immediate search progress, and all 6 generative U
   const ledger = createUsageLedger("owner-u1", "req-fast");
   const vertexResId = await ledger.begin({ model: HYDROGEN });
   assert.match(vertexResId, /^vertex:/);
-  const statResId = await ledger.begin({ model: TERRA });
-  assert.match(statResId, /^stat:/);
+  const copilotResId = await ledger.begin({ model: COPILOT_HAIKU });
+  assert.match(copilotResId, /^copilot:/);
 
   // 2) Immediate webSearch tool-call emitted BEFORE first text-delta in Vertex doStream
   const sseBody = [

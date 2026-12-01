@@ -1,5 +1,5 @@
 /**
- * Read-only view model for a stored AI Gateway DeepSeek Search output. The
+ * Read-only view model for a stored web search output (Vertex grounding). The
  * output is untrusted web data: only plain text is extracted, lengths are
  * bounded, and only http(s) URLs may become links. Anything unexpected is
  * reported as "unknown" so the UI falls back to a bounded readable view.

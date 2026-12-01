@@ -12,19 +12,13 @@ import { budgetModelMessages } from "../../lib/ai/context/budget";
 import { safeModelError } from "../../lib/ai/context/errors";
 import { DEFAULT_CHAT_MODEL } from "../../lib/ai/models";
 import {
+  COPILOT_HAIKU,
   HYDROGEN,
-  LUNA,
-  legacyEnabled,
-  openAIEnabled,
   premiumModels,
-  TERRA,
 } from "../../lib/ai/routing/catalog";
 import { usageCost } from "../../lib/ai/routing/cost";
 import type { Invocation } from "../../lib/ai/routing/ledger";
-import {
-  createPremiumAdapter,
-  createRoutedModel,
-} from "../../lib/ai/routing/model";
+import { createRoutedModel } from "../../lib/ai/routing/model";
 import {
   failureKind,
   ModelFailure,
@@ -56,7 +50,7 @@ function fixture() {
     usage?: LanguageModelV4Usage;
   }[] = [];
   const session: InferenceSession = {
-    available: [LUNA, TERRA],
+    available: [HYDROGEN, COPILOT_HAIKU],
     exposed: false,
     toolBoundary: false,
     fallbackUsed: false,
@@ -115,26 +109,34 @@ const transient = Object.assign(new Error("private upstream body"), {
   statusCode: 503,
 });
 
-test("Gemini 4 Hydrogen is the default; OpenAI and legacy routing require explicit separate enablement", () => {
+test("Gemini 4 Hydrogen is the default; the catalogue holds only the Vertex and Copilot lanes, all at zero cash cost", () => {
   assert.equal(DEFAULT_CHAT_MODEL, HYDROGEN);
-  const prior = { ...process.env };
-  try {
-    process.env.OPENAI_API_KEY = undefined;
-    process.env.OPENAI_API_USAGE_ENABLED = undefined;
-    assert.equal(openAIEnabled(), false);
-    assert.equal(legacyEnabled(), false);
-    process.env.OPENAI_API_KEY = "synthetic";
-    assert.equal(openAIEnabled(), false);
-    process.env.OPENAI_API_USAGE_ENABLED = "true";
-    assert.equal(openAIEnabled(), true);
-    process.env.CHAT_PROVIDER = "groq-legacy";
-    assert.equal(legacyEnabled(), false);
-    process.env.ENABLE_LEGACY_GROQ = "true";
-    assert.equal(openAIEnabled(), false);
-    assert.equal(legacyEnabled(), true);
-  } finally {
-    process.env = prior;
+  assert.deepEqual(Object.keys(premiumModels).sort(), [
+    "claude-haiku-5.5",
+    "gemini-4-hydrogen",
+    "gemini-4-neon",
+  ]);
+  for (const entry of Object.values(premiumModels)) {
+    assert.equal(
+      entry.input + entry.output + entry.cached + entry.cacheWrite,
+      0
+    );
   }
+});
+test("provider usage keeps cached/write tokens and reasoning; subscription lanes cost nothing", () => {
+  const cost = usageCost(HYDROGEN, usage);
+  assert.ok(cost);
+  assert.equal(cost.reasoning, 25);
+  assert.equal(cost.input, 1000);
+  assert.equal(cost.output, 100);
+  assert.equal(cost.usd, 0);
+  assert.equal(
+    usageCost(HYDROGEN, {
+      ...usage,
+      inputTokens: { ...usage.inputTokens, total: undefined },
+    }),
+    null
+  );
 });
 test("fallback policy excludes billing, shared rates, cancellation, auth, context and tool failures", () => {
   const base = {
@@ -183,34 +185,48 @@ test("fallback policy excludes billing, shared rates, cancellation, auth, contex
     "billing"
   );
 });
-test("successful bilingual Luna response never invokes Terra; transient failure falls back once", async () => {
+test("successful bilingual Hydrogen response never invokes Haiku; a transient failure retries Hydrogen once, then falls back once", async () => {
   const f = fixture();
   const selected: string[] = [];
-  const model = createRoutedModel(LUNA, f.session, (id) => {
+  const model = createRoutedModel(HYDROGEN, f.session, (id) => {
     selected.push(id);
     return mock(text("Merhaba! Hello!"));
   });
   await collect(model);
-  assert.deepEqual(selected, [LUNA]);
+  assert.deepEqual(selected, [HYDROGEN]);
   assert.equal(f.calls.length, 1);
   const g = fixture();
   const fallback: string[] = [];
   const result = await collect(
-    createRoutedModel(LUNA, g.session, (id) => {
-      fallback.push(id);
-      return mock(id === LUNA ? transient : text("English follow-up"));
-    })
+    createRoutedModel(
+      HYDROGEN,
+      g.session,
+      (id) => {
+        fallback.push(id);
+        return mock(id === HYDROGEN ? transient : text("English follow-up"));
+      },
+      { retryDelayMs: 0 }
+    )
   );
-  assert.deepEqual(fallback, [LUNA, TERRA]);
-  assert.equal(g.calls[1].fallbackReason, "transient");
-  assert.equal(g.settled[1].usage, usage);
+  // Adapters are created once per model; the call ledger shows the retry.
+  assert.deepEqual(fallback, [HYDROGEN, COPILOT_HAIKU]);
+  assert.deepEqual(
+    g.calls.map((call) => call.model),
+    [HYDROGEN, HYDROGEN, COPILOT_HAIKU]
+  );
+  assert.equal(g.calls[2].fallbackReason, "transient");
+  assert.equal(g.settled[2].usage, usage);
   assert.equal(result.filter((p) => p.type === "text-delta").length, 1);
   await assert.rejects(
-    collect(createRoutedModel(LUNA, fixture().session, () => mock(transient))),
+    collect(
+      createRoutedModel(HYDROGEN, fixture().session, () => mock(transient), {
+        retryDelayMs: 0,
+      })
+    ),
     /model_transient/
   );
 });
-test("partial text, emitted tools, unavailable Terra and cancellation never start a second answer", async () => {
+test("partial text, emitted tools, unavailable Haiku and cancellation never start a second answer", async () => {
   for (const parts of [
     [...text("Partial").slice(0, -1), { type: "error", error: transient }],
     [
@@ -227,7 +243,7 @@ test("partial text, emitted tools, unavailable Terra and cancellation never star
     let count = 0;
     await assert.rejects(
       collect(
-        createRoutedModel(LUNA, f.session, () => {
+        createRoutedModel(HYDROGEN, f.session, () => {
           count++;
           return mock(parts);
         })
@@ -238,28 +254,36 @@ test("partial text, emitted tools, unavailable Terra and cancellation never star
     assert.equal(f.calls.length, 1);
   }
   const f = fixture();
-  f.session.available = [LUNA];
+  f.session.available = [HYDROGEN];
   await assert.rejects(
-    collect(createRoutedModel(LUNA, f.session, () => mock(transient))),
+    collect(
+      createRoutedModel(HYDROGEN, f.session, () => mock(transient), {
+        retryDelayMs: 0,
+      })
+    ),
     /model_transient/
   );
-  assert.equal(f.calls.length, 1);
+  // One same-model retry; no other lane is available, so no second model.
+  assert.deepEqual(
+    f.calls.map((call) => call.model),
+    [HYDROGEN, HYDROGEN]
+  );
   const abort = new AbortController();
   abort.abort();
   const g = fixture();
   await assert.rejects(
     collect(
-      createRoutedModel(LUNA, g.session, () => mock(text("never"))),
+      createRoutedModel(HYDROGEN, g.session, () => mock(text("never"))),
       { abortSignal: abort.signal }
     )
   );
   assert.equal(g.calls.length, 0);
 });
-test("invalid structured output is validated before exposure; only valid Terra output is released", async () => {
+test("invalid structured output is validated before exposure; only valid Haiku output is released", async () => {
   const f = fixture();
   const rows = await collect(
-    createRoutedModel(LUNA, f.session, (id) =>
-      mock(text(id === LUNA ? '{"count":"wrong"}' : '{"count":2}'))
+    createRoutedModel(HYDROGEN, f.session, (id) =>
+      mock(text(id === HYDROGEN ? '{"count":"wrong"}' : '{"count":2}'))
     ),
     {
       responseFormat: {
@@ -281,79 +305,6 @@ test("invalid structured output is validated before exposure; only valid Terra o
   );
   assert.equal(f.settled[0].usage, usage); // Failed quality attempt still costs money.
 });
-test("provider usage includes cached/write tokens and reasoning without double charging", () => {
-  const luna = usageCost(LUNA, usage);
-  assert.ok(luna);
-  assert.equal(luna.reasoning, 25);
-  assert.equal(luna.input, 1000);
-  assert.equal(luna.output, 100);
-  assert.ok(Math.abs(luna.usd - 0.000_128) < 1e-12);
-  const terra = usageCost(TERRA, usage);
-  assert.ok(terra);
-  assert.ok(Math.abs(terra.usd - 0.001_265) < 1e-12);
-  assert.equal(
-    usageCost(LUNA, {
-      ...usage,
-      inputTokens: { ...usage.inputTokens, total: undefined },
-    }),
-    null
-  );
-  assert.equal(
-    usageCost(LUNA, {
-      ...usage,
-      inputTokens: { ...usage.inputTokens, cacheRead: 2000 },
-    }),
-    null
-  );
-  const missingWrite = usageCost(LUNA, {
-    ...usage,
-    inputTokens: { ...usage.inputTokens, cacheWrite: undefined },
-  });
-  assert.ok(missingWrite);
-  assert.equal(missingWrite.exactBreakdown, false);
-  assert.ok(missingWrite.usd >= luna.usd);
-});
-test("OpenAI adapter is SDK 7 V4 Responses with tools and safe Standard processing", async () => {
-  const urls: string[] = [];
-  const f = fixture();
-  const model = createRoutedModel(TERRA, f.session, (id) =>
-    createPremiumAdapter("synthetic", id, (input, options) => {
-      urls.push(String(input));
-      const body = JSON.parse(String(options?.body));
-      assert.equal(body.model, TERRA);
-      assert.equal(body.store, false);
-      assert.equal(body.service_tier, "default");
-      assert.equal(body.reasoning.effort, "medium");
-      assert.equal(body.tools[0].type, "function");
-      assert.deepEqual(body.prompt_cache_options, {
-        mode: "implicit",
-        ttl: "30m",
-      });
-      return Promise.resolve(
-        new Response(
-          'data: {"type":"response.created","response":{"id":"r","created_at":1,"model":"gpt-6.1-terra"}}\n\ndata: {"type":"response.completed","response":{"usage":{"input_tokens":100,"output_tokens":10}}}\n\n',
-          { headers: { "content-type": "text/event-stream" } }
-        )
-      );
-    })
-  );
-  await collect(model, {
-    tools: [
-      {
-        type: "function",
-        name: "weather",
-        description: "Weather",
-        inputSchema: {
-          type: "object",
-          properties: {},
-          additionalProperties: false,
-        },
-      },
-    ],
-  });
-  assert.deepEqual(urls, ["https://api.openai.com/v1/responses"]);
-  assert.equal(model.specificationVersion, "v4");
-});
 test("model-aware context retains long recent History; full original messages are untouched", () => {
   const messages = Array.from({ length: 70 }, (_, i) => ({
     role: i % 2 === 0 ? ("user" as const) : ("assistant" as const),
@@ -364,7 +315,7 @@ test("model-aware context retains long recent History; full original messages ar
     messages,
     system: "stable",
     toolCount: 0,
-    requestBudget: premiumModels[LUNA].inferenceBudget,
+    requestBudget: premiumModels[HYDROGEN].inferenceBudget,
     maxOutputTokens: 2048,
   });
   assert.ok(result.messages.length > 6);
@@ -382,7 +333,7 @@ test("multi-step execution cannot replay a completed consequential tool through 
   let executed = 0;
   const selected: string[] = [];
   let step = 0;
-  const model = createRoutedModel(LUNA, f.session, (id) => {
+  const model = createRoutedModel(HYDROGEN, f.session, (id) => {
     selected.push(id);
     step++;
     return mock(
@@ -432,7 +383,7 @@ test("multi-step execution cannot replay a completed consequential tool through 
     }
   }, /model_transient/);
   assert.equal(executed, 1);
-  assert.deepEqual(selected, [LUNA, LUNA]);
+  assert.deepEqual(selected, [HYDROGEN, HYDROGEN]);
   assert.equal(f.calls.length, 2);
   assert.ok(partTypes.includes("tool-result"));
   assert.equal(f.settled.at(-1)?.outcome, "transient_after_tool");
@@ -460,7 +411,7 @@ test("cancelling a live provider stream stops generation and retains unknown-usa
       }),
   });
   const result = await createRoutedModel(
-    LUNA,
+    HYDROGEN,
     f.session,
     () => source
   ).doStream({ prompt: [] });
@@ -479,7 +430,7 @@ test("cancelling a live provider stream stops generation and retains unknown-usa
 test("a token-limited partial reply remains interrupted and cannot silently fallback", async () => {
   const f = fixture();
   let calls = 0;
-  const model = createRoutedModel(LUNA, f.session, () => {
+  const model = createRoutedModel(HYDROGEN, f.session, () => {
     calls++;
     return mock([
       ...text("A partial answer").slice(0, -1),

@@ -146,10 +146,14 @@ test("after owner verification, AUTH_SECRET + default flags embed vault, voice, 
     assert.equal(isGithubConnectorEnabled(), true);
     assert.equal(isMediaStudioEnabled(), true);
 
-    // 4. Premium models support vision attachments out of the box
+    // 4. Chat models support vision attachments out of the box
     const caps = getCapabilities();
-    assert.equal(caps["gpt-6-luna"]?.vision, true);
-    assert.equal(caps["gpt-6.1-terra"]?.vision, true);
+    assert.equal(caps["gemini-4-hydrogen"]?.vision, true);
+    assert.equal(caps["gemini-4-neon"]?.vision, true);
+    assert.equal(caps["claude-haiku-5.5"]?.vision, true);
+    // Retired pay-per-use and Groq ids have no capability entry.
+    assert.equal(caps["gpt-6-luna"], undefined);
+    assert.equal(caps["openai/gpt-oss-20b"], undefined);
 
     // 5. Ordinary chat stays zero-tool (fast & economical), while explicit owner intents select tools
     assert.deepEqual(

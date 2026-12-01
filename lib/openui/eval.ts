@@ -1,4 +1,3 @@
-import { premiumModels } from "@/lib/ai/routing/catalog";
 import { buildOpenUiPayload } from "./attach";
 import { visualPromptTokens } from "./prompt";
 import { DEFAULT_VISUAL_MODEL } from "./snapshot";
@@ -153,8 +152,8 @@ export function evaluateVisualCases(): {
   model: string;
   spentUsd: number;
   rows: VisualEvalRow[];
-  lunaEstimateUsd: number;
-  terraEstimateUsd: number;
+  estimatedInputTokens: number;
+  estimatedOutputTokens: number;
 } {
   const rows: VisualEvalRow[] = VISUAL_EVAL_CASES.map((item) => {
     const payload = buildOpenUiPayload(
@@ -176,19 +175,11 @@ export function evaluateVisualCases(): {
   });
   const outputTokens = rows.length * 180;
   const inputTokens = visualPromptTokens() * rows.length;
-  const luna = premiumModels["gpt-6-luna"];
-  const terra = premiumModels["gpt-6.1-terra"];
-  const lunaEstimateUsd =
-    (inputTokens / 1_000_000) * luna.input +
-    (outputTokens / 1_000_000) * luna.output;
-  const terraEstimateUsd =
-    (inputTokens / 1_000_000) * terra.input +
-    (outputTokens / 1_000_000) * terra.output;
   return {
     model: DEFAULT_VISUAL_MODEL,
     spentUsd: 0,
     rows,
-    lunaEstimateUsd,
-    terraEstimateUsd,
+    estimatedInputTokens: inputTokens,
+    estimatedOutputTokens: outputTokens,
   };
 }

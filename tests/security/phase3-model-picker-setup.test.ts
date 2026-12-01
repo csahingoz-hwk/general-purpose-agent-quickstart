@@ -171,7 +171,7 @@ test("a chat saved on a Mac model answers with Auto at once and says why (§5.4 
   });
   assert.equal(resolveUnavailableChoice("gemini-4-neon", entries), null);
   const route = read("app/(chat)/api/chat/route.ts");
-  assert.match(route, /resolveUnavailableChoice\(selectedChatModel/);
+  assert.match(route, /resolveUnavailableChoice\(\s*selectedChatModel/);
   assert.match(route, /unavailableReason: unavailableChoice\.reason/);
 });
 
@@ -330,7 +330,7 @@ test("explicit choice is respected (A3.9): Hydrogen-low stays Hydrogen-low on a 
   assert.equal(auto.modelId, "gemini-4-neon");
   assert.equal(auto.escalated, true);
   const route = read("app/(chat)/api/chat/route.ts");
-  assert.match(route, /explicitChoice: !isAutoChoice && !fixtureMode/);
+  assert.match(route, /explicitChoice: !isAutoChoice,/);
 });
 
 // ---------------------------------------------------------------------------

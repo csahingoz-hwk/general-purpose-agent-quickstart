@@ -1,18 +1,40 @@
-import { createGateway } from "ai";
+import { tool } from "ai";
+import { z } from "zod";
+import { WEB_SEARCH_TOOL_ID } from "../routing/catalog";
 
 /**
- * Web search through AI Gateway DeepSeek Search. This is a PROVIDER-EXECUTED tool:
- * AI Gateway runs the search and lets the model keep writing inside the same
- * model call, so there is no local execute function and no extra SDK step.
+ * Web search as a PROVIDER-EXECUTED tool. On the Vertex Gemini 4 lanes the
+ * adapter turns it into Google Search grounding (Ultra credit), so the model
+ * keeps writing inside the same call and there is no local execute function.
+ * The Copilot fallback adapter drops it and uses the public search fallback.
  *
- * Only the Gateway lane may register it (see webSearchLane in routing/catalog);
- * the same gateway provider factory as lib/ai/routing/model.ts resolves
- * authentication (OIDC header on Vercel or AI_GATEWAY_API_KEY) for the call.
- *
- * Config values override whatever the model passes as arguments. Result content
- * is not requested (snippets and summaries are enough and keep context small).
+ * Only the Vertex lane registers it (see `webSearchLane` in routing/catalog).
+ * Config values override whatever the model passes as arguments; result
+ * content is not requested (snippets and summaries keep context small).
  */
 export const WEB_SEARCH_CONFIG = { count: 5, needContent: false } as const;
 
-export const webSearch = (provider = createGateway()) =>
-  provider.tools.deepseekSearch({ ...WEB_SEARCH_CONFIG });
+const webSearchInput = z.object({ query: z.string() });
+const webSearchOutput = z
+  .object({
+    results: z.array(
+      z
+        .object({
+          title: z.string().nullish(),
+          url: z.string().nullish(),
+          snippet: z.string().nullish(),
+        })
+        .passthrough()
+    ),
+  })
+  .passthrough();
+
+export const webSearch = () =>
+  tool({
+    type: "provider",
+    isProviderExecuted: true,
+    id: WEB_SEARCH_TOOL_ID,
+    args: { ...WEB_SEARCH_CONFIG },
+    inputSchema: webSearchInput,
+    outputSchema: webSearchOutput,
+  });

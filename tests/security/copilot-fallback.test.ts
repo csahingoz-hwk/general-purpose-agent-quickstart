@@ -22,9 +22,7 @@ import {
 import {
   COPILOT_HAIKU,
   HYDROGEN,
-  LUNA,
   NEON,
-  TERRA,
   WEB_SEARCH_TOOL_ID,
 } from "../../lib/ai/routing/catalog";
 import type { Invocation } from "../../lib/ai/routing/ledger";
@@ -134,7 +132,9 @@ test("Model chain catalog: Hydrogen default, Neon escalation, Copilot Claude Hai
     chatModels.map((m) => m.id),
     [HYDROGEN, NEON]
   );
-  assert.ok(!chatModels.some((m) => m.id === LUNA || m.id === TERRA));
+  assert.ok(
+    !chatModels.some((m) => m.id === "gpt-6-luna" || m.id === "gpt-6.1-terra")
+  );
 });
 
 test("Everyday Vertex Hydrogen failure & timeout fall back ONCE to Copilot Claude Haiku 5.5 via Cloud VM bridge and report real model name", async () => {
@@ -168,7 +168,7 @@ test("Everyday Vertex Hydrogen failure & timeout fall back ONCE to Copilot Claud
       }
       throw new Error(`Unexpected model ${id}`);
     },
-    { gateway: false, vertexSearch: true }
+    { vertexSearch: true }
   );
 
   const out = await readStreamText(routed);
@@ -228,7 +228,7 @@ test("Everyday Vertex Hydrogen failure & timeout fall back ONCE to Copilot Claud
         fetcher: makeCopilotSseFetch("Recovered from Vertex timeout!").fetcher,
       });
     },
-    { gateway: false, vertexSearch: true }
+    { vertexSearch: true }
   );
 
   const timeoutOut = await readStreamText(timeoutRouted);
@@ -273,7 +273,7 @@ test("Escalated research turn (Hydrogen -> Neon) falls back to Copilot Claude Ha
         ).fetcher,
       });
     },
-    { gateway: false, vertexSearch: true }
+    { vertexSearch: true }
   );
 
   const out = await readStreamText(routed, {
@@ -320,7 +320,7 @@ test("Double failure (Vertex fails AND Copilot fails) surfaces clean error and p
           Promise.resolve(new Response('{"error":"vm down"}', { status: 502 })),
       });
     },
-    { gateway: false, vertexSearch: true }
+    { vertexSearch: true }
   );
 
   let caught: unknown = null;
@@ -392,7 +392,7 @@ test("Korn Ferry firewall & VM secret isolation: KF data never reaches Vertex or
       copilotCalled = true;
       throw new Error("Copilot fallback must NEVER run on work_boundary");
     },
-    { gateway: false, vertexSearch: true }
+    { vertexSearch: true }
   );
 
   await assert.rejects(async () => {

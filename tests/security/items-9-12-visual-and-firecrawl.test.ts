@@ -11,7 +11,6 @@ import {
   budgetModelMessages,
   DEFAULT_REPLY_TOKENS,
   estimateToolSchemaTokens,
-  GROQ_TOOL_TURN_BUDGET,
 } from "@/lib/ai/context/budget";
 import {
   needsArtifactInstructions,
@@ -927,7 +926,7 @@ test("Visual Routing: dashboard, diagram, infographic, and HTML page intents (EN
   );
 
   // Verify synthetic SDK 7 artifact turn ("Create a document about a synthetic test.") fits comfortably
-  // under GROQ_TOOL_TURN_BUDGET while news prompts still inject GROUNDED_NEWS_PAGE_RULES
+  // under a tight 3,600-token request budget while news prompts still inject GROUNDED_NEWS_PAGE_RULES
   const synthText = "Create a document about a synthetic test.";
   const synthSelected = selectToolsWithRanking([mkUserMsg(synthText)], true);
   assert.deepEqual(synthSelected.activeTools, ["createDocument"]);
@@ -957,7 +956,7 @@ test("Visual Routing: dashboard, diagram, infographic, and HTML page intents (EN
     toolCount: 1,
     toolSchemaTokens: schemaTokens,
     maxOutputTokens: DEFAULT_REPLY_TOKENS,
-    requestBudget: GROQ_TOOL_TURN_BUDGET,
+    requestBudget: 3600,
   });
   assert.equal(budgeted.tooLarge, false);
 
