@@ -3,6 +3,7 @@ import { auth } from "@/app/(auth)/auth";
 import { isOwnerIdentity } from "@/lib/access-policy";
 import { executeApprovedTask } from "@/lib/ai/tools/delegate-task";
 import { commitApprovedMeetingReview } from "@/lib/meetings/meeting-copilot";
+import { toPublicTask } from "@/lib/tasks/checkpoint";
 import { dispatchTask } from "@/lib/tasks/executor-runtime";
 import {
   createPostgresTaskStore,
@@ -45,7 +46,7 @@ export async function GET() {
       userId: session.user.id,
       limit: 30,
     });
-    return Response.json({ status: "ready", tasks });
+    return Response.json({ status: "ready", tasks: tasks.map(toPublicTask) });
   } catch (error) {
     if (error instanceof TaskStoreUnavailableError) {
       return Response.json({ status: "setup_required", tasks: [] });

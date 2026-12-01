@@ -36,6 +36,7 @@ import {
   type DurableTaskStore,
 } from "../../lib/tasks/runner";
 import { resolveTaskRuntime } from "../../lib/tasks/runtime";
+import { buildTaskToolSet } from "../../lib/tasks/task-tools";
 import { getCopy } from "../../lib/ui-copy";
 import { processSignedWebhookEvent } from "../../lib/webhooks/event-triggers";
 
@@ -693,7 +694,11 @@ test("dispatch: Cloud Tasks name is deterministic per (task, attempt); 409 means
   const req = { taskId: "aaaaaaaa-0000-4000-8000-000000000000", attempt: 2 };
   assert.equal(
     cloudTaskName(queue, req),
-    `${queue}/tasks/t-aaaaaaaa-0000-4000-8000-000000000000-a2`
+    `${queue}/tasks/t-aaaaaaaa-0000-4000-8000-000000000000-a2-d`
+  );
+  assert.notEqual(
+    cloudTaskName(queue, { ...req, nonce: "tick-1" }),
+    cloudTaskName(queue, { ...req, nonce: "tick-2" })
   );
   const bodies: any[] = [];
   let status = 200;
@@ -909,4 +914,103 @@ test("webhook: owner's RoutineTrigger rows decide; a replayed event id fires onc
     (await callWithRules(sig, "evt-3", "other")).status,
     "ignored_no_matching_rule"
   );
+});
+
+test("child tasks: a parent starts three sub-tasks, waits for them, and its final answer is built from all three", async () => {
+  const store = createInMemoryTaskStore();
+  const parent = await newTask(
+    store,
+    "Compare three UK broadband providers; research each separately."
+  );
+  const parentScript = scriptedModel([
+    {
+      calls: ["BT", "Sky", "Virgin Media"].map((p, i) => ({
+        id: `s${i}`,
+        name: "delegateSubtask",
+        input: {
+          title: p,
+          prompt: `Research ${p} broadband`,
+          kind: "research",
+        },
+      })),
+    },
+    { text: "Comparison: BT result; Sky result; Virgin Media result." },
+  ]);
+  const step: RunModelStep = async (args) => {
+    await Promise.resolve();
+    if (args.task.parentTaskId) {
+      return {
+        text: `${args.task.title} result`,
+        toolCallCount: 0,
+        responseMessages: [
+          {
+            role: "assistant",
+            content: [{ type: "text", text: `${args.task.title} result` }],
+          },
+        ],
+      };
+    }
+    return await parentScript.step(args);
+  };
+  let clock = 10_000_000;
+  const d = deps(store, step, {
+    now: () => clock,
+    buildTools: (task) =>
+      buildTaskToolSet({
+        task,
+        locale: "en",
+        approvalMode: "draft_without_asking",
+        rules: [],
+        createSubtask: async ({ parent: p, title, prompt, kind }) =>
+          await store.enqueueTask({
+            userId: p.userId,
+            kind,
+            title,
+            prompt,
+            parentTaskId: p.id,
+          }),
+      }),
+  });
+
+  const first = await runTaskSlice(d, {
+    taskId: parent.id,
+    deadlineAt: clock + 1e8,
+  });
+  assert.equal(first.outcome, "retry_later");
+  assert.match(
+    first.task?.steps.at(-1)?.message ?? "",
+    /Waiting for 3 sub-tasks/
+  );
+  const children = await store.listChildren({
+    userId: OWNER,
+    parentTaskId: parent.id,
+  });
+  assert.equal(children.length, 3);
+  assert.ok(children.every((c) => c.parentTaskId === parent.id));
+
+  // Children cannot delegate further.
+  const childTools = buildTaskToolSet({
+    task: children[0],
+    locale: "en",
+    approvalMode: "draft_without_asking",
+    rules: [],
+    createSubtask: () => Promise.reject(new Error("no")),
+  });
+  assert.equal("delegateSubtask" in childTools, false);
+  assert.equal("delegateTask" in childTools, false);
+
+  for (const c of children) {
+    const r = await runTaskSlice(d, { taskId: c.id, deadlineAt: clock + 1e8 });
+    assert.equal(r.outcome, "succeeded");
+  }
+  clock += 31_000;
+  const done = await runTaskSlice(d, {
+    taskId: parent.id,
+    deadlineAt: clock + 1e8,
+  });
+  assert.equal(done.outcome, "succeeded");
+  const seen = JSON.stringify(parentScript.seen.at(-1));
+  for (const name of ["BT result", "Sky result", "Virgin Media result"]) {
+    assert.ok(seen.includes(name), `parent saw ${name}`);
+  }
 });

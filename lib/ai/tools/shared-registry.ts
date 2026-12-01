@@ -87,6 +87,8 @@ export function buildCoreSharedTools(opts: {
   memorySource?: "chat" | "voice";
   taskStore?: BackgroundTaskStore;
   fetchImpl?: typeof fetch;
+  /** Chat dedupes memory saves per turn; background tasks journal each call instead. */
+  memoryDedupePerTurn?: boolean;
 }) {
   const {
     userId,
@@ -145,7 +147,7 @@ export function buildCoreSharedTools(opts: {
           userId,
           store: resolveMemoryStore(opts.memoryStore),
           defaultSource: opts.memorySource ?? "chat",
-          dedupePerTurn: true,
+          dedupePerTurn: opts.memoryDedupePerTurn ?? true,
         })
       : {}),
     ...(isGoogleConnectorsEnabled()

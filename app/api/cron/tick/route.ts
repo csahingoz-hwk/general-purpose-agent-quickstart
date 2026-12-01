@@ -5,7 +5,7 @@ import { runTick } from "@/lib/cron/tick";
 import { ensureParitySchema } from "@/lib/db/ensure-parity-schema";
 import { getSharedPostgresClient } from "@/lib/db/shared-pool";
 import { pollEventTriggeredRoutinesForUser } from "@/lib/routines/event-routines";
-import { dispatchTaskRun } from "@/lib/tasks/dispatch";
+import { dispatchTaskRun, tickNonce } from "@/lib/tasks/dispatch";
 import { authorizeInternalCall } from "@/lib/tasks/internal-auth";
 import { createPostgresTaskStore } from "@/lib/tasks/runner";
 
@@ -55,7 +55,11 @@ async function handle(request: Request) {
     // Tick never runs a slice in-process; without Cloud Tasks it reports
     // `leftForTick` and /api/tasks/run must be called by another driver.
     dispatch: (task) =>
-      dispatchTaskRun({ taskId: task.id, attempt: task.attempts }),
+      dispatchTaskRun({
+        taskId: task.id,
+        attempt: task.attempts,
+        nonce: tickNonce(Date.now()),
+      }),
   });
 
   console.info("[cron] tick", {

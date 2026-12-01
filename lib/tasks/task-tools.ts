@@ -24,7 +24,8 @@ import type { BackgroundTaskRecord } from "./runner";
  * owner approval policies. Not included yet:
  *
  * - document tools (createDocument/editDocument need the chat's UI stream);
- * - `delegateTask` (no nested delegation until child tasks land).
+ * - `delegateTask` (top-level tasks get `delegateSubtask` instead, which
+ *   creates child tasks with `parentTaskId`; children cannot delegate).
  *
  * Web search is a plain function tool over `runServerWebSearch` (Vertex
  * grounding / Firecrawl), because the chat's provider-executed search only
@@ -71,8 +72,44 @@ export function createTaskWebSearchTool(deps?: ServerWebSearchDeps) {
   });
 }
 
+export type CreateSubtask = (input: {
+  parent: BackgroundTaskRecord;
+  title: string;
+  prompt: string;
+  kind: "research" | "executor";
+}) => Promise<BackgroundTaskRecord>;
+
+/**
+ * Child tasks (A2.10): a top-level task can split work into sub-tasks that
+ * run as their own durable tasks; the parent waits and then gets their
+ * results (lib/tasks/executor.ts). One level only.
+ */
+export function createSubtaskTool(
+  parent: BackgroundTaskRecord,
+  createSubtask: CreateSubtask
+) {
+  return tool({
+    description:
+      "Start a sub-task that runs separately in the background (for example: research one item of a comparison). Use one call per independent piece. You will receive every sub-task's result before writing the final answer.",
+    inputSchema: z.object({
+      title: z.string().trim().min(2).max(160),
+      prompt: z.string().trim().min(2).max(4000),
+      kind: z.enum(["research", "executor"]).default("research"),
+    }),
+    execute: async ({ title, prompt, kind }) => {
+      const child = await createSubtask({ parent, title, prompt, kind });
+      return {
+        subtaskId: child.id,
+        status: child.status,
+        note: "Started. Its result will be given to you when it finishes.",
+      };
+    },
+  });
+}
+
 export function buildTaskToolSet(opts: {
   task: BackgroundTaskRecord;
+  createSubtask?: CreateSubtask;
   locale: UiLocale;
   approvalMode: OwnerApprovalMode;
   rules: readonly ToolApprovalRuleRecord[];
@@ -95,6 +132,7 @@ export function buildTaskToolSet(opts: {
     hasUntrustedContext,
     vaultStore: opts.vaultStore,
     memoryStore: opts.memoryStore,
+    memoryDedupePerTurn: false,
     fetchImpl: opts.fetchImpl,
   }) as Record<string, unknown>;
   const tools: Record<string, unknown> = {
@@ -107,6 +145,9 @@ export function buildTaskToolSet(opts: {
     if (!TASK_EXCLUDED_TOOLS.has(name)) {
       tools[name] = t;
     }
+  }
+  if (opts.createSubtask && !task.parentTaskId) {
+    tools.delegateSubtask = createSubtaskTool(task, opts.createSubtask);
   }
   return applyOwnerPoliciesToToolSet(tools, {
     userId: task.userId,

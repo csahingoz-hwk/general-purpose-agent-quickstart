@@ -28,6 +28,8 @@ export type TaskCheckpoint = {
   consecutiveTransientErrors: number;
   /** Owner approved the whole task before it started (delegate pause). */
   preApproved?: boolean;
+  /** Child task ids whose results were already handed to the model. */
+  reportedChildren?: string[];
 };
 
 export function initialCheckpoint(prompt: string): TaskCheckpoint {
@@ -143,4 +145,25 @@ export function toJsonSafe(value: unknown): unknown {
   } catch {
     return String(value);
   }
+}
+
+/**
+ * What the Tasks UI and task APIs return: the row without the raw model
+ * conversation (which can hold tool outputs), plus the pending approval.
+ */
+export function toPublicTask<T extends { checkpoint: unknown; prompt: string }>(
+  task: T
+): Omit<T, "checkpoint"> & {
+  awaitingApproval: TaskCheckpoint["awaitingApproval"];
+  modelCalls: number;
+  toolSteps: number;
+} {
+  const { checkpoint, ...rest } = task;
+  const cp = readCheckpoint(checkpoint, task.prompt);
+  return {
+    ...rest,
+    awaitingApproval: cp.awaitingApproval,
+    modelCalls: cp.modelCalls,
+    toolSteps: cp.toolSteps,
+  };
 }

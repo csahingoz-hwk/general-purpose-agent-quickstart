@@ -3,6 +3,7 @@ import { auth } from "@/app/(auth)/auth";
 import { isOwnerIdentity } from "@/lib/access-policy";
 import { executeApprovedTask } from "@/lib/ai/tools/delegate-task";
 import { commitApprovedMeetingReview } from "@/lib/meetings/meeting-copilot";
+import { toPublicTask } from "@/lib/tasks/checkpoint";
 import {
   createPostgresTaskStore,
   TaskStoreUnavailableError,
@@ -32,7 +33,7 @@ export async function GET(
     if (!task) {
       return Response.json({ error: "Not found" }, { status: 404 });
     }
-    return Response.json({ status: "ready", task });
+    return Response.json({ status: "ready", task: toPublicTask(task) });
   } catch (error) {
     if (error instanceof TaskStoreUnavailableError) {
       return Response.json({ status: "setup_required", task: null });

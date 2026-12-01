@@ -36,6 +36,7 @@ export function SubpageHeader({ badge }: { badge?: React.ReactNode }) {
     { href: "/teammates", label: copy.subpageTeammates },
     { href: "/memory", label: copy.subpageMemory },
     { href: "/routines", label: copy.subpageRoutines },
+    { href: "/tasks", label: copy.tasksPageTitle },
     { href: "/skills", label: copy.subpageSkills },
   ] as const;
 

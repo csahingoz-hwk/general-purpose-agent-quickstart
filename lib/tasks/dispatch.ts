@@ -22,6 +22,13 @@ export type DispatchRequest = {
   taskId: string;
   /** Part of the Cloud Tasks name; use the task's current `attempts`. */
   attempt: number;
+  /**
+   * Who asks: "d" (first dispatch), "c" (executor continuation) or
+   * "tick-<5-minute bucket>". Cloud Tasks keeps finished task names for a
+   * while, so the tick's bucket lets a stranded task be re-dispatched every
+   * few minutes; duplicates are harmless (the lease picks one runner).
+   */
+  nonce?: string;
   delaySeconds?: number;
 };
 
@@ -49,7 +56,8 @@ export function resolveDispatchMode(
 
 export function cloudTaskName(queue: string, req: DispatchRequest): string {
   const safeId = req.taskId.replace(/[^a-zA-Z0-9_-]/g, "");
-  return `${queue}/tasks/t-${safeId}-a${req.attempt}`;
+  const nonce = (req.nonce ?? "d").replace(/[^a-zA-Z0-9_-]/g, "");
+  return `${queue}/tasks/t-${safeId}-a${req.attempt}-${nonce}`;
 }
 
 export async function createCloudTask(
@@ -136,4 +144,8 @@ export async function dispatchTaskRun(
     return { mode: "inline", status: "scheduled" };
   }
   return { mode: "none", status: "left_for_tick" };
+}
+
+export function tickNonce(nowMs: number): string {
+  return `tick-${Math.floor(nowMs / (5 * 60 * 1000))}`;
 }

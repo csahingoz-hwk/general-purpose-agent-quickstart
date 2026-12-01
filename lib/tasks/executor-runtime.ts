@@ -30,7 +30,7 @@ import {
   createPostgresTaskStore,
   type DurableTaskStore,
 } from "./runner";
-import { taskLocale } from "./runtime";
+import { resolveTaskRuntime, taskLocale } from "./runtime";
 import { buildTaskToolSet } from "./task-tools";
 
 /**
@@ -77,6 +77,22 @@ export function createProductionExecutorDeps(opts?: {
         rules,
         homeLocation: home,
         memoryStore: createPostgresMemoryStore(),
+        createSubtask: async ({ parent, title, prompt, kind }) => {
+          const child = await store.enqueueTask({
+            userId: parent.userId,
+            kind,
+            title,
+            prompt,
+            riskLevel: parent.riskLevel,
+            parentTaskId: parent.id,
+            chatId: parent.chatId,
+            modelId: parent.modelId,
+            origin: parent.origin,
+            runtime: resolveTaskRuntime({ kind, prompt }),
+          });
+          await dispatchTask(child).catch(() => null);
+          return child;
+        },
       });
     },
     runModelStep: async (args) => {
@@ -115,6 +131,7 @@ export function createProductionExecutorDeps(opts?: {
         taskId,
         attempt: task.attempts,
         delaySeconds,
+        nonce: "c",
       });
     },
   };
