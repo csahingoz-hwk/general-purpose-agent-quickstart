@@ -55,7 +55,7 @@ export async function setWebhook(
     body: JSON.stringify({
       url,
       secret_token: secret,
-      allowed_updates: ["message"],
+      allowed_updates: ["message", "callback_query"],
     }),
   });
   const json = await res.json();

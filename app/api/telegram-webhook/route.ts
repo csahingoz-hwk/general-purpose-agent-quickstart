@@ -1,10 +1,15 @@
+import { after } from "next/server";
 import { isOwnerIdentity } from "@/lib/access-policy";
+import { executeApprovedTask } from "@/lib/ai/tools/delegate-task";
+import { createPostgresEventRoutineStore } from "@/lib/routines/event-routines";
 import { createPostgresTaskStore } from "@/lib/tasks/runner";
 import {
   handleHardenedTelegramUpdate,
   isTelegramWebhookEnabled,
+  sendTelegramText,
   type TelegramUpdatePayload,
 } from "@/lib/telegram-hardened";
+import { getCopy } from "@/lib/ui-copy";
 
 export function POST(): Response;
 export function POST(request: Request): Response | Promise<Response>;
@@ -27,6 +32,7 @@ export function POST(request?: Request): Response | Promise<Response> {
     }
 
     const { getUserByTelegramChatId } = await import("@/lib/db/queries");
+    const taskStore = createPostgresTaskStore();
 
     const result = await handleHardenedTelegramUpdate({
       secretHeader,
@@ -43,7 +49,52 @@ export function POST(request?: Request): Response | Promise<Response> {
         }
         return { id: found.id, email: found.email };
       },
-      taskStore: createPostgresTaskStore(),
+      taskStore,
+      // Telegram re-delivers until it gets a 2xx: each update_id runs once.
+      claimUpdateOnce: ({ userId, updateId }) =>
+        createPostgresEventRoutineStore().claimEventOnce({
+          userId,
+          source: "telegram-update",
+          externalEventId: updateId,
+        }),
+      // Signed approve / deny buttons: resume from the checkpoint + dispatch.
+      decideApproval: async ({ userId, taskId, decision, telegramChatId }) => {
+        const decided = await executeApprovedTask({
+          userId,
+          taskId,
+          decision,
+          store: taskStore,
+        });
+        if (decided) {
+          const { ownerLocale } = await import("@/lib/tasks/results-runtime");
+          const copy = getCopy(await ownerLocale(decided));
+          await sendTelegramText({
+            chatId: telegramChatId,
+            text:
+              decision === "approved"
+                ? copy.telegramApproved
+                : copy.telegramDenied,
+          }).catch(() => null);
+        }
+        return decided;
+      },
+      // Owner text: a normal assistant turn, after the 200 is sent.
+      startConversation: ({ owner, telegramChatId, text, updateId }) => {
+        after(async () => {
+          const [{ runTelegramConversationTurn }, runtime] = await Promise.all([
+            import("@/lib/telegram/conversation"),
+            import("@/lib/telegram/conversation-runtime"),
+          ]);
+          await runTelegramConversationTurn(
+            { userId: owner.id, telegramChatId, text, updateId },
+            runtime.createProductionTelegramConversationDeps()
+          ).catch((err) =>
+            console.error("[telegram] turn crashed", {
+              error: err instanceof Error ? err.name : "unknown",
+            })
+          );
+        });
+      },
     });
 
     return Response.json(result.body, { status: result.httpStatus });

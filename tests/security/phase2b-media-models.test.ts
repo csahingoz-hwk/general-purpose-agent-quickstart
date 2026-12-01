@@ -319,6 +319,8 @@ test("voice and understanding ids come from one module; gemini-3.8-flash is neve
     "lib/voice/text-agent-handoff.ts",
     "lib/media/media-studio.ts",
     "artifacts/image/document-handler.ts",
+    "lib/telegram/conversation.ts",
+    "lib/telegram/conversation-runtime.ts",
   ]) {
     const src = readFileSync(file, "utf8");
     assert.doesNotMatch(src, /["'`]gemini-3\.8-flash["'`]/, file);
