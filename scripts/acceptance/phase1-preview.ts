@@ -301,6 +301,7 @@ async function previewRun(
     engine,
     viewport,
     file: path.relative(ROOT, input.file),
+    fixture: input.file.includes("/fixtures/"),
     sandbox,
     srcdocMatchesStored: srcdocMatches,
     uiLabelDownload: labels.trim(),
@@ -428,6 +429,16 @@ async function main() {
     {
       file: path.join(OUT, "firin-tr.html"),
       title: "Altın Kabuk Fırını açılış sayfası",
+      locale: "tr" as const,
+    },
+    // Hand-written fixture (NOT model output): proves the viewer mechanics even
+    // when Vertex is unavailable. Reported separately as `fixture: true`.
+    {
+      file: path.join(
+        ROOT,
+        "scripts/acceptance/fixtures/viewer-fixture-tr.html"
+      ),
+      title: "Fikstür: Altın Kabuk Fırını",
       locale: "tr" as const,
     },
   ].filter((i) => existsSync(i.file));

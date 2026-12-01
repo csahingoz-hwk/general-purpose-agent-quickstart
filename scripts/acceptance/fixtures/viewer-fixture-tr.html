@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Fikstür: Altın Kabuk Fırını</title>
+    <style>
+    :root {
+      --bg: #fffaf3;
+      --fg: #2b2118;
+      --card: #ffffff;
+      --accent: #c0702a;
+    }
+    [data-theme="dark"] {
+      --bg: #17120e;
+      --fg: #f4ece4;
+      --card: #231b15;
+      --accent: #e89a56;
+    }
+    body {
+      margin: 0;
+      font-family: system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+    }
+    header {
+      padding: 48px 24px;
+      text-align: center;
+    }
+    h1 {
+      font-size: clamp(28px, 6vw, 56px);
+      margin: 0 0 12px;
+    }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 16px;
+      padding: 0 24px;
+    }
+    .card {
+      background: var(--card);
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    }
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: 0;
+      border-radius: 999px;
+      padding: 10px 18px;
+      font-size: 16px;
+    }
+    details {
+      background: var(--card);
+      margin: 12px 24px;
+      border-radius: 12px;
+      padding: 14px;
+    }
+    table {
+      margin: 24px;
+      border-collapse: collapse;
+    }
+    td,
+    th {
+      padding: 8px 14px;
+      border-bottom: 1px solid #ddd;
+    }
+    </style>
+  </head>
+  <body>
+    <header>
+      <p>
+        <em
+          >Bu sayfa görüntüleyici testi için elle yazılmış bir fikstürdür; model
+          çıktısı değildir.</em
+        >
+      </p>
+      <h1>Altın Kabuk Fırını</h1>
+      <p>
+        Şehrin en çıtır ekmeği: ekşi mayalı, odun ateşinde, her gün taze.
+        İstanbul'un ünlü simidi ve çöreği.
+      </p>
+      <button id="themeToggle" aria-label="Karanlık modu aç/kapat">
+        🌙 Karanlık mod
+      </button>
+    </header>
+    <section class="cards">
+      <div class="card">
+        <h2>Ekşi maya</h2>
+        <p>48 saat mayalanan hamur, ince çıtır kabuk.</p>
+      </div>
+      <div class="card">
+        <h2>Günlük üretim</h2>
+        <p>Sabah 06:00'da fırından çıkar, öğlene tükenir.</p>
+      </div>
+      <div class="card">
+        <h2>Yerel un</h2>
+        <p>Ödemiş'ten taş değirmen unu, katkısız.</p>
+      </div>
+    </section>
+    <table>
+      <thead>
+        <tr>
+          <th>Paket</th>
+          <th>Fiyat</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Haftalık ekmek</td>
+          <td>₺250</td>
+        </tr>
+        <tr>
+          <td>Aylık abonelik</td>
+          <td>₺900</td>
+        </tr>
+      </tbody>
+    </table>
+    <details>
+      <summary>Siparişler ne zaman teslim edilir?</summary>
+      <p>İş günlerinde öğleden önce.</p>
+    </details>
+    <details>
+      <summary>Glütensiz ürün var mı?</summary>
+      <p>Çarşamba ve cumartesi günleri.</p>
+    </details>
+    <script>
+    "use strict";
+    document.getElementById("themeToggle").addEventListener("click", () => {
+      const d = document.documentElement;
+      d.setAttribute(
+        "data-theme",
+        d.getAttribute("data-theme") === "dark" ? "light" : "dark"
+      );
+    });
+    </script>
+  </body>
+</html>

@@ -69,7 +69,7 @@ async function with429Backoff<T>(
   label: string,
   fn: () => Promise<T>
 ): Promise<T> {
-  const waits = [15_000, 30_000];
+  const waits = [30_000, 60_000, 60_000, 90_000, 120_000, 120_000, 180_000];
   for (let i = 0; ; i++) {
     try {
       return await fn();
