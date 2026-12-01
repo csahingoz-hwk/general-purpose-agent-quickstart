@@ -312,7 +312,7 @@ test("Vertex never mixes googleSearch and functionDeclarations in one request, a
     toolBoundary: false,
     fallbackUsed: false,
     ledger: {
-      reserve: () => Promise.resolve("r1"),
+      begin: () => Promise.resolve("r1"),
       settle: () => Promise.resolve(),
     },
   };

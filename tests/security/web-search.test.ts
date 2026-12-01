@@ -13,14 +13,12 @@ import {
   HYDROGEN,
   LUNA,
   NEON,
-  premiumModels,
   TERRA,
   WEB_SEARCH_COST_USD,
   WEB_SEARCH_MAX_CALLS,
   WEB_SEARCH_TOOL_ID,
   webSearchLane,
 } from "../../lib/ai/routing/catalog";
-import { reserveCost } from "../../lib/ai/routing/cost";
 import { settledEstimate } from "../../lib/ai/routing/ledger";
 import { createRoutedModel } from "../../lib/ai/routing/model";
 import type { InferenceSession } from "../../lib/ai/routing/session";
@@ -297,7 +295,7 @@ function searched(n: number): LanguageModelV4StreamPart[] {
   ];
 }
 function fixture() {
-  const reserved: { model: string; reserveUsd: number }[] = [];
+  const reserved: { model: string; fallbackReason?: string }[] = [];
   const settled: { outcome: string; extraUsd?: number }[] = [];
   const session: InferenceSession = {
     available: [LUNA, TERRA],
@@ -305,7 +303,7 @@ function fixture() {
     toolBoundary: false,
     fallbackUsed: false,
     ledger: {
-      reserve(call) {
+      begin(call) {
         reserved.push(call);
         return Promise.resolve(String(reserved.length));
       },
@@ -365,23 +363,18 @@ test("settled estimate adds search spend to token spend and keeps reservations w
   assert.equal(settledEstimate(0.001, -5), 0.001);
 });
 
-test("a search call reserves the capped worst case and settles the observed number of searches", async () => {
+test("a search call records the call without reserving anything and settles the observed number of searches", async () => {
   const f = fixture();
   const model = createRoutedModel(LUNA, f.session, () => mock(searched(2)), {
     gateway: true,
   });
   assert.equal(await drain(model, [searchTool]), "ok");
-  const params = {
-    prompt: [{ role: "user", content: [{ type: "text", text: "Synthetic" }] }],
-    tools: [searchTool],
-    responseFormat: undefined,
-  };
-  const base = reserveCost(LUNA, params, premiumModels[LUNA].outputLimit);
-  const delta = f.reserved[0].reserveUsd - base;
-  assert.ok(
-    Math.abs(delta - WEB_SEARCH_MAX_CALLS * WEB_SEARCH_COST_USD) < 1e-9,
-    String(delta)
-  );
+  // D8: the call is recorded with its model only — no amount, no cap.
+  assert.deepEqual(Object.keys(f.reserved[0]).sort(), [
+    "fallbackReason",
+    "model",
+  ]);
+  assert.equal(f.reserved[0].model, LUNA);
   assert.equal(f.settled.length, 1);
   assert.equal(f.settled[0].outcome, "completed");
   assert.ok(

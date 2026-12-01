@@ -71,6 +71,8 @@ test("Capability manifest lists all 14 wired capabilities, injects into chat & v
     "model_hydrogen",
     "model_neon",
     "model_copilot_fallback",
+    "model_mac_claude",
+    "model_mac_codex",
   ]);
 
   const chatPrompt = systemPrompt({
@@ -110,9 +112,12 @@ test("Capability manifest lists all 14 wired capabilities, injects into chat & v
   }
 
   // Verify every setupHref anchor corresponds to a real Setup checklist item or route
-  const setupRouteSrc = readFileSync("app/api/setup-status/route.ts", "utf8");
+  // Phase 3: Setup hub rows are built in lib/setup-status.ts.
+  const setupRouteSrc = `${readFileSync("app/api/setup-status/route.ts", "utf8")}\n${readFileSync("lib/setup-status.ts", "utf8")}`;
   const setupPageSrc = readFileSync("app/(chat)/setup/page.tsx", "utf8");
-  assert.match(setupPageSrc, /id=\{`setup-\$\{item\.id\}`\}/);
+  assert.match(setupPageSrc, /id=\{`setup-\$\{row\.id\}`\}/);
+  // Legacy anchors (`/setup#setup-core_ai` etc.) still land on a row.
+  assert.match(setupPageSrc, /id=\{`setup-\$\{legacy\}`\}/);
   for (const entry of manifest.entries) {
     if (entry.setupHref.startsWith("/setup#setup-")) {
       const itemId = entry.setupHref.slice("/setup#setup-".length);
@@ -594,7 +599,7 @@ test("Google Cloud Vertex billing reports MTD cost vs remaining credit (1h cache
   );
   assert.match(
     missingRoleBilling.setupActionUrl,
-    /https:\/\/console\.cloud\.google\.com\/billing\//
+    /https:\/\/console\.cloud\.google\.com\/billing/
   );
 
   const perModel = summarizeCallsByModel([

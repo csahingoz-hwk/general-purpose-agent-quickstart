@@ -294,7 +294,7 @@ test("inference uses the native provider with the exact OpenAI slug, request-sco
     toolBoundary: false,
     fallbackUsed: false,
     ledger: {
-      reserve: () => Promise.resolve("reservation"),
+      begin: () => Promise.resolve("reservation"),
       settle: () => Promise.resolve(),
     },
   } as unknown as InferenceSession;

@@ -1253,8 +1253,9 @@ test("Issue 6: Setup page and Firecrawl card use lib/ui-copy.ts with zero hardco
     "utf8"
   );
   assert.match(setupPageSrc, /useUiLocale/);
-  assert.match(setupPageSrc, /formatSetupChecklistItemCopy/);
-  assert.match(setupPageSrc, /setup-secondary-link-/);
+  // Phase 3: rows are rendered from lib/ui-copy.ts keys (setupRowCopyKeys).
+  assert.match(setupPageSrc, /setupRowCopyKeys/);
+  assert.match(setupPageSrc, /setup-link-\$\{row\.id\}/);
   for (const forbidden of [
     />\s*Optional\s*</,
     />\s*Reconnect\s*</,

@@ -122,7 +122,7 @@ test("4-search Turkish top-earners question completes natively with cited answer
     toolBoundary: false,
     fallbackUsed: false,
     ledger: {
-      reserve: () => Promise.resolve("inv-4-searches"),
+      begin: () => Promise.resolve("inv-4-searches"),
       settle(_id, _model, outcome, _usage, extraUsd) {
         settled.push({ outcome, extraUsd });
         return Promise.resolve();
@@ -506,7 +506,7 @@ test("Vertex AI Ultra zero pay-per-use routing: ONLY Hydrogen & Neon in chatMode
       toolBoundary: false,
       fallbackUsed: false,
       ledger: {
-        reserve: () => Promise.resolve("inv-kf"),
+        begin: () => Promise.resolve("inv-kf"),
         settle: () => Promise.resolve(),
       },
     };
@@ -578,7 +578,7 @@ test("Vertex AI Ultra zero pay-per-use routing: ONLY Hydrogen & Neon in chatMode
       toolBoundary: false,
       fallbackUsed: false,
       ledger: {
-        reserve: () => Promise.resolve(`inv-no-fallback-${primary}`),
+        begin: () => Promise.resolve(`inv-no-fallback-${primary}`),
         settle: () => Promise.resolve(),
       },
     };
@@ -642,9 +642,9 @@ test("Vertex AI Ultra zero pay-per-use routing: ONLY Hydrogen & Neon in chatMode
 test("Zero-wait Vertex ledger, immediate search progress, and all 6 generative UI cards (comparison, timeline, chart, table, map, source cards) validate cleanly", async () => {
   // 1) Zero-wait Vertex ledger reservation (0 DB queries, no internal spend cap)
   const ledger = createUsageLedger("owner-u1", "req-fast");
-  const vertexResId = await ledger.reserve({ model: HYDROGEN, reserveUsd: 0 });
+  const vertexResId = await ledger.begin({ model: HYDROGEN });
   assert.match(vertexResId, /^vertex:/);
-  const statResId = await ledger.reserve({ model: TERRA, reserveUsd: 25 });
+  const statResId = await ledger.begin({ model: TERRA });
   assert.match(statResId, /^stat:/);
 
   // 2) Immediate webSearch tool-call emitted BEFORE first text-delta in Vertex doStream

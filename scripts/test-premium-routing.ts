@@ -118,9 +118,8 @@ test("PostgreSQL usage ledger never blocks concurrent or repeated reservations",
     await sql`INSERT INTO "ModelUsage" ("id","userId","requestId","model","reservedUsd","estimatedUsd") VALUES (${crypto.randomUUID()},${owner},${crypto.randomUUID()},${LUNA},1000,1000)`;
     const outcomes = await Promise.allSettled(
       Array.from({ length: 10 }, (_, idx) =>
-        createUsageLedger(owner, `req-${idx}`).reserve({
+        createUsageLedger(owner, `req-${idx}`).begin({
           model: LUNA,
-          reserveUsd: 5,
         })
       )
     );

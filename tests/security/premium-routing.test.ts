@@ -61,7 +61,7 @@ function fixture() {
     toolBoundary: false,
     fallbackUsed: false,
     ledger: {
-      reserve(call) {
+      begin(call) {
         calls.push(call);
         return Promise.resolve(String(calls.length));
       },

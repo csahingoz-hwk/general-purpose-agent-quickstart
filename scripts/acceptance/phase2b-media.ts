@@ -40,7 +40,7 @@ const only = (
 ).split(",");
 
 const ledger: UsageLedger = {
-  reserve: () => Promise.resolve(`local-${Date.now()}`),
+  begin: () => Promise.resolve(`local-${Date.now()}`),
   settle: () => Promise.resolve(),
 };
 const fileStore = createInMemoryPrivateFileStore({

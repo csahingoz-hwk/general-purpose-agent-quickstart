@@ -69,7 +69,7 @@ test("Copilot Claude Haiku 5.5 Fallback E2E (Live Cloud VM + 390x844 iPhone UI: 
       fallbackUsed: false,
       onFallback: (info) => fallbacks.push(info),
       ledger: {
-        reserve: () => Promise.resolve("live-res-1"),
+        begin: () => Promise.resolve("live-res-1"),
         settle: () => Promise.resolve(),
       },
     };

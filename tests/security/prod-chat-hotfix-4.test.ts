@@ -250,11 +250,9 @@ test("Bug 1: Firecrawl setup item reflects live FIRECRAWL_API_KEY, hides 2-step 
       "utf8"
     );
     assert.match(setupPageSrc, /cache:\s*"no-store"/);
-    assert.match(
-      setupPageSrc,
-      /item\.secondaryExternalUrl\s*&&\s*item\.status\s*!==\s*"ready"/
-    );
-    assert.match(setupPageSrc, /setup-badge-\$\{item\.id\}/);
+    // Phase 3: each row shows its status badge; the Firecrawl row's
+    // ready/missing text comes from the live env (see setup-hub tests).
+    assert.match(setupPageSrc, /setup-status-\$\{row\.id\}/);
   } finally {
     if (prevFirecrawl === undefined) {
       Reflect.deleteProperty(process.env, "FIRECRAWL_API_KEY");

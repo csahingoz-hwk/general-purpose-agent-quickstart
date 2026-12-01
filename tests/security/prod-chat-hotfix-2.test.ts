@@ -1227,11 +1227,13 @@ test("Fix 4: Remaining English UI strings are in EN/TR dictionary with natural T
     {
       file: "components/chat/multimodal-input.tsx",
       mustNotContain: [/"Checking chat availability…"/, />Chat not ready</],
-      mustContain: [
-        /copy\.chooseFile/,
-        /copy\.checkingChatAvailability/,
-        /copy\.chatNotReady/,
-      ],
+      mustContain: [/copy\.chooseFile/, /copy\.checkingChatAvailability/],
+    },
+    {
+      // Phase 3: the model picker moved into its own component.
+      file: "components/chat/model-picker.tsx",
+      mustNotContain: [/"Checking chat availability…"/, />Chat not ready</],
+      mustContain: [/copy\.checkingChatAvailability/, /copy\.modelGroupCloud/],
     },
     {
       file: "components/ui-locale-document-sync.tsx",

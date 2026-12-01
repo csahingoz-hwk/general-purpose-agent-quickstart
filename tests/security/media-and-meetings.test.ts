@@ -8,7 +8,6 @@ import {
   settledEstimate,
   type UsageLedger,
 } from "@/lib/ai/routing/ledger";
-import { ModelFailure } from "@/lib/ai/routing/policy";
 import {
   createMediaTools,
   type MediaPreviewPayload,
@@ -21,9 +20,7 @@ import { createInMemoryPrivateFileStore } from "@/lib/files/store";
 import {
   generateImage,
   generateVideo,
-  IMAGE_RESERVE_USD,
   resolveImageModelName,
-  VIDEO_RESERVE_USD,
 } from "@/lib/media/media-studio";
 import {
   buildPreMeetingBrief,
@@ -46,8 +43,7 @@ function createMockLedger(opts?: {
   capUsd?: number;
   alreadySpentUsd?: number;
 }) {
-  const cap = opts?.capUsd ?? 10;
-  let spent = opts?.alreadySpentUsd ?? 0;
+  const spent = opts?.alreadySpentUsd ?? 0;
   const reservations: Array<Invocation & { id: string }> = [];
   const settlements: Array<{
     id: string;
@@ -56,11 +52,7 @@ function createMockLedger(opts?: {
   }> = [];
 
   const ledger: UsageLedger = {
-    reserve(call) {
-      if (spent + call.reserveUsd > cap) {
-        return Promise.reject(new ModelFailure("spend"));
-      }
-      spent += call.reserveUsd;
+    begin(call) {
       const id = `res-${reservations.length + 1}`;
       reservations.push({ ...call, id });
       return Promise.resolve(id);
@@ -147,10 +139,11 @@ test("Gemini image generation reserves ModelUsage spend BEFORE API call, stores 
 
   assert.equal(out.status, "ok");
   if (out.status === "ok" && out.kind === "image") {
-    assert.equal(out.reservedUsd, IMAGE_RESERVE_USD);
+    // D8: no reservation amount is attached to a media result.
+    assert.ok(!("reservedUsd" in out));
     assert.deepEqual(events, ["fetch_after_reservations:1"]);
     assert.equal(mock.settlements[0]?.outcome, "media_image_ok");
-    // Unreported token usage keeps settledEstimate === null so full reservedUsd counts!
+    // Unreported token usage keeps settledEstimate === null (display only).
     assert.equal(mock.settlements[0]?.estimatedUsd, null);
 
     const token = extractTokenFromPrivateFileUrl(out.fileUrl);
@@ -317,7 +310,7 @@ test("Video tool (Omni → Veo 3.1 Fast) requires approval, reserves $0.35 in Mo
 
   assert.equal(res.status, "queued");
   if (res.status === "queued" && res.kind === "video") {
-    assert.equal(res.reservedUsd, VIDEO_RESERVE_USD);
+    assert.ok(!("reservedUsd" in res));
     const task = await taskStore.getTask({
       userId: "owner-1",
       id: res.taskId,

@@ -59,7 +59,7 @@ function makeSession(
       fallbacks.push(info);
     },
     ledger: {
-      reserve(call) {
+      begin(call) {
         reserves.push(call);
         return Promise.resolve(`res-${reserves.length}`);
       },
@@ -291,7 +291,8 @@ test("Escalated research turn (Hydrogen -> Neon) falls back to Copilot Claude Ha
   assert.equal(out.text, "Neon fallback answered by Claude Haiku 5.5.");
   assert.equal(fallbacks[0]?.fromModel, NEON);
   assert.equal(fallbacks[0]?.toModel, COPILOT_HAIKU);
-  assert.ok(reserves.every((r) => r.reserveUsd === 0));
+  // D8: a ledger call carries no amount at all — nothing is reserved.
+  assert.ok(reserves.every((r) => !("reserveUsd" in r)));
   assert.ok(settlements.every((s) => (s.extraUsd ?? 0) === 0));
 });
 

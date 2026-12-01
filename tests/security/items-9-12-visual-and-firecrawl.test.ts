@@ -613,7 +613,7 @@ test("Item 12: generateInfographic renders PNG on Cloud Computer via headless Ch
   const fileStore = createInMemoryPrivateFileStore({ secret: "1".repeat(64) });
   const reservedCalls: Invocation[] = [];
   const ledger: UsageLedger = {
-    reserve: (call) => {
+    begin: (call) => {
       reservedCalls.push(call);
       return Promise.resolve("inv-ultra-0");
     },
@@ -759,7 +759,7 @@ test("Item 12: generateInfographic renders PNG on Cloud Computer via headless Ch
       false
     );
     assert.equal(reservedCalls.length, 1);
-    assert.equal(reservedCalls[0]?.reserveUsd, 0);
+    assert.ok(reservedCalls[0] && !("reserveUsd" in reservedCalls[0]));
 
     const infoCardSrc = readFileSync(
       "components/chat/infographic-card.tsx",
