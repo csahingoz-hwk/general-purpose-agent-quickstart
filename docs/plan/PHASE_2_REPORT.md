@@ -96,7 +96,7 @@ The real executor, the real task tool set and **real Gemini 4 Hydrogen** through
 | e) A2.9-style cancel after the first step | **blocked by Vertex 429** — the first model step hit 429, so the task went to `retry_later` before the cancel trigger fired. Cancel is covered by unit tests (stops < 15 s, no model call after cancel) |
 | f) A2.7 audit of the run's tasks | **pass** — 5 tasks: 1 succeeded, 2 failed (TR after 429s, browser), 2 still `running` and resumable (c, e); **0 `succeeded` without usage / model step; 0 canned strings** |
 
-The Vertex project returned `429 RESOURCE_EXHAUSTED` to the one-request-a-minute probe from 07:34 to 07:55 UTC and again from about 07:58 to at least 08:49 UTC on 1 Dec (logs: `phase2-local.log`, `phase2-rerun-wait.log`). This is the same shared-quota pattern as in Phase 1; Phase 0's quota check should look at it. The executor itself handled every 429 as designed: back-off from the checkpoint, never a fake success. A rerun of b, c, e, f is queued behind the probe (`phase2-local-rerun.log`); its results are not in this report.
+The Vertex project returned `429 RESOURCE_EXHAUSTED` to the one-request-a-minute probe from 07:34 to 07:55 UTC and again from about 07:58 to at least 09:35 UTC on 1 Dec (logs: `phase2-local.log`, `phase2-rerun-wait.log`). This is the same shared-quota pattern as in Phase 1; Phase 0's quota check should look at it. The executor itself handled every 429 as designed: back-off from the checkpoint, never a fake success. A rerun of b, c, e, f waited 60 minutes behind the probe (08:35–09:35 UTC) and never started: every probe got 429. Re-run them when quota returns (commands below).
 
 ## Needs a preview database, a Cloud Run deploy, or the owner's go
 
