@@ -142,6 +142,11 @@ export const cronJob = pgTable("CronJob", {
   createdAt: timestamp("createdAt", { withTimezone: true })
     .notNull()
     .defaultNow(),
+  // Phase 2: routine runs go through the durable executor.
+  modelId: varchar("modelId", { length: 64 }),
+  effort: varchar("effort", { length: 16 }),
+  botSlug: varchar("botSlug", { length: 80 }),
+  lastRunTaskId: uuid("lastRunTaskId"),
 });
 
 export type CronJob = InferSelectModel<typeof cronJob>;

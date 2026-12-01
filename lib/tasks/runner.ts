@@ -26,6 +26,9 @@ export type TaskStepLog = {
   timestamp: string;
 };
 
+export type TaskRuntime = "cloud" | "mac" | "cloud-computer" | "cloud-browser";
+export type TaskOrigin = "chat" | "routine" | "telegram" | "webhook" | "voice";
+
 export type BackgroundTaskRecord = {
   id: string;
   userId: string;
@@ -41,17 +44,34 @@ export type BackgroundTaskRecord = {
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+  /** Phase 2 durable-executor columns (null/defaults on legacy rows). */
+  chatId: string | null;
+  parentTaskId: string | null;
+  modelId: string | null;
+  runtime: TaskRuntime;
+  origin: TaskOrigin;
+  checkpoint: unknown | null;
+  leaseUntil: string | null;
+  leaseOwner: string | null;
+  attempts: number;
+};
+
+export type EnqueueTaskInput = {
+  userId: string;
+  kind?: BackgroundTaskKind;
+  title: string;
+  prompt: string;
+  riskLevel?: "low" | "medium" | "high" | "critical";
+  scheduleId?: string | null;
+  chatId?: string | null;
+  parentTaskId?: string | null;
+  modelId?: string | null;
+  runtime?: TaskRuntime;
+  origin?: TaskOrigin;
 };
 
 export interface BackgroundTaskStore {
-  enqueueTask: (input: {
-    userId: string;
-    kind?: BackgroundTaskKind;
-    title: string;
-    prompt: string;
-    riskLevel?: "low" | "medium" | "high" | "critical";
-    scheduleId?: string | null;
-  }) => Promise<BackgroundTaskRecord>;
+  enqueueTask: (input: EnqueueTaskInput) => Promise<BackgroundTaskRecord>;
   listTasks: (opts: {
     userId: string;
     status?: BackgroundTaskStatus;
@@ -75,7 +95,88 @@ export interface BackgroundTaskStore {
   }) => Promise<BackgroundTaskRecord | null>;
 }
 
+/**
+ * Server-side operations used by the durable executor (lib/tasks/executor.ts)
+ * and the tick (lib/cron/claim.ts). Every write that the executor makes is
+ * guarded by its lease: a slice that lost its lease (or whose task was
+ * cancelled) can no longer change the row.
+ */
+export interface DurableTaskStore extends BackgroundTaskStore {
+  /** Owner-agnostic read for the executor (the task row carries its owner). */
+  getTaskById: (id: string) => Promise<BackgroundTaskRecord | null>;
+  /**
+   * Atomically take the lease if the task is runnable (queued, or running
+   * with no live lease). Marks it running and bumps `attempts`.
+   */
+  acquireLease: (opts: {
+    id: string;
+    owner: string;
+    leaseMs: number;
+    now?: Date;
+  }) => Promise<BackgroundTaskRecord | null>;
+  /**
+   * Save progress while still holding the lease and still running.
+   * Returns null when the lease was lost or the task left `running`
+   * (for example: cancelled by the owner).
+   */
+  saveProgress: (opts: {
+    id: string;
+    owner: string;
+    checkpoint: unknown;
+    stepMessage?: string;
+    leaseMs: number;
+    now?: Date;
+  }) => Promise<BackgroundTaskRecord | null>;
+  /** Final or paused state, written only by the lease holder. */
+  finishLeased: (opts: {
+    id: string;
+    owner: string;
+    status: "succeeded" | "failed" | "awaiting_approval" | "cancelled";
+    checkpoint?: unknown;
+    stepMessage?: string;
+    output?: string | null;
+    error?: string | null;
+    now?: Date;
+  }) => Promise<BackgroundTaskRecord | null>;
+  /**
+   * Give the lease back without finishing (deadline reached, transient error).
+   * `retryAt` keeps others off the task until then (back-off).
+   */
+  releaseLease: (opts: {
+    id: string;
+    owner: string;
+    checkpoint?: unknown;
+    stepMessage?: string;
+    retryAt?: Date | null;
+    now?: Date;
+  }) => Promise<BackgroundTaskRecord | null>;
+  /** Approve or deny a paused task: back to `queued` with the decision in the checkpoint. */
+  resumeAfterApproval: (opts: {
+    userId: string;
+    id: string;
+    checkpoint: unknown;
+    stepMessage: string;
+  }) => Promise<BackgroundTaskRecord | null>;
+  /** Queued tasks and running tasks whose lease expired (crash / redeploy). */
+  listRunnable: (opts: {
+    now?: Date;
+    limit?: number;
+  }) => Promise<BackgroundTaskRecord[]>;
+  listChildren: (opts: {
+    userId: string;
+    parentTaskId: string;
+  }) => Promise<BackgroundTaskRecord[]>;
+}
+
 export class TaskStoreUnavailableError extends Error {}
+
+const RUNNABLE_STATUSES = new Set<BackgroundTaskStatus>(["queued", "running"]);
+
+function leaseIsLive(record: BackgroundTaskRecord, nowMs: number): boolean {
+  return Boolean(
+    record.leaseUntil && new Date(record.leaseUntil).getTime() > nowMs
+  );
+}
 
 const TERMINAL_STATUSES = new Set<BackgroundTaskStatus>([
   "succeeded",
@@ -87,14 +188,30 @@ function cloneTask(record: BackgroundTaskRecord): BackgroundTaskRecord {
   return {
     ...record,
     steps: record.steps.map((s) => ({ ...s })),
+    checkpoint:
+      record.checkpoint === null || record.checkpoint === undefined
+        ? null
+        : structuredClone(record.checkpoint),
   };
 }
 
-export function createInMemoryTaskStore(): BackgroundTaskStore {
+function appendStep(
+  steps: TaskStepLog[],
+  message: string | undefined,
+  timestamp: string
+): TaskStepLog[] {
+  return message
+    ? [...steps, { step: steps.length + 1, message, timestamp }]
+    : steps;
+}
+
+export function createInMemoryTaskStore(): DurableTaskStore {
   const tasks = new Map<string, BackgroundTaskRecord>();
   let seq = 0;
+  const stamp = (now?: Date) =>
+    new Date((now ?? new Date()).getTime() + seq++).toISOString();
 
-  return {
+  const store: DurableTaskStore = {
     enqueueTask({
       userId,
       kind = "executor",
@@ -102,8 +219,13 @@ export function createInMemoryTaskStore(): BackgroundTaskStore {
       prompt,
       riskLevel = "medium",
       scheduleId = null,
+      chatId = null,
+      parentTaskId = null,
+      modelId = null,
+      runtime = "cloud",
+      origin = "chat",
     }) {
-      const now = new Date(Date.now() + seq++).toISOString();
+      const now = stamp();
       const record: BackgroundTaskRecord = {
         id: randomUUID(),
         userId,
@@ -125,6 +247,15 @@ export function createInMemoryTaskStore(): BackgroundTaskStore {
         createdAt: now,
         startedAt: null,
         finishedAt: null,
+        chatId,
+        parentTaskId,
+        modelId,
+        runtime,
+        origin,
+        checkpoint: null,
+        leaseUntil: null,
+        leaseOwner: null,
+        attempts: 0,
       };
       tasks.set(record.id, record);
       return Promise.resolve(cloneTask(record));
@@ -152,26 +283,19 @@ export function createInMemoryTaskStore(): BackgroundTaskStore {
       if (!found || found.userId !== userId) {
         return Promise.resolve(null);
       }
-      const now = new Date(Date.now() + seq++).toISOString();
-      const steps = stepMessage
-        ? [
-            ...found.steps,
-            {
-              step: found.steps.length + 1,
-              message: stepMessage,
-              timestamp: now,
-            },
-          ]
-        : found.steps;
+      const now = stamp();
       const updated: BackgroundTaskRecord = {
         ...found,
         status,
-        steps,
+        steps: appendStep(found.steps, stepMessage, now),
         output: output !== undefined ? output : found.output,
         error: error !== undefined ? error : found.error,
         startedAt:
           status === "running" && !found.startedAt ? now : found.startedAt,
         finishedAt: TERMINAL_STATUSES.has(status) ? now : found.finishedAt,
+        ...(TERMINAL_STATUSES.has(status)
+          ? { leaseUntil: null, leaseOwner: null }
+          : {}),
       };
       tasks.set(id, updated);
       return Promise.resolve(cloneTask(updated));
@@ -184,24 +308,149 @@ export function createInMemoryTaskStore(): BackgroundTaskStore {
       if (TERMINAL_STATUSES.has(found.status)) {
         return Promise.resolve(cloneTask(found));
       }
-      const now = new Date(Date.now() + seq++).toISOString();
+      const now = stamp();
       const cancelled: BackgroundTaskRecord = {
         ...found,
         status: "cancelled",
-        steps: [
-          ...found.steps,
-          {
-            step: found.steps.length + 1,
-            message: "Cancelled by owner",
-            timestamp: now,
-          },
-        ],
+        steps: appendStep(found.steps, "Cancelled by owner", now),
         finishedAt: now,
+        leaseUntil: null,
+        leaseOwner: null,
       };
       tasks.set(id, cancelled);
       return Promise.resolve(cloneTask(cancelled));
     },
+    getTaskById(id) {
+      const found = tasks.get(id);
+      return Promise.resolve(found ? cloneTask(found) : null);
+    },
+    acquireLease({ id, owner, leaseMs, now = new Date() }) {
+      const found = tasks.get(id);
+      if (
+        !found ||
+        !RUNNABLE_STATUSES.has(found.status) ||
+        (leaseIsLive(found, now.getTime()) && found.leaseOwner !== owner)
+      ) {
+        return Promise.resolve(null);
+      }
+      const nowIso = stamp(now);
+      const updated: BackgroundTaskRecord = {
+        ...found,
+        status: "running",
+        startedAt: found.startedAt ?? nowIso,
+        leaseOwner: owner,
+        leaseUntil: new Date(now.getTime() + leaseMs).toISOString(),
+        attempts: found.attempts + 1,
+      };
+      tasks.set(id, updated);
+      return Promise.resolve(cloneTask(updated));
+    },
+    saveProgress({ id, owner, checkpoint, stepMessage, leaseMs, now }) {
+      const found = tasks.get(id);
+      const at = now ?? new Date();
+      if (!found || found.status !== "running" || found.leaseOwner !== owner) {
+        return Promise.resolve(null);
+      }
+      const updated: BackgroundTaskRecord = {
+        ...found,
+        checkpoint: structuredClone(checkpoint),
+        steps: appendStep(found.steps, stepMessage, stamp(at)),
+        leaseUntil: new Date(at.getTime() + leaseMs).toISOString(),
+      };
+      tasks.set(id, updated);
+      return Promise.resolve(cloneTask(updated));
+    },
+    finishLeased({
+      id,
+      owner,
+      status,
+      checkpoint,
+      stepMessage,
+      output,
+      error,
+      now,
+    }) {
+      const found = tasks.get(id);
+      if (!found || found.status !== "running" || found.leaseOwner !== owner) {
+        return Promise.resolve(null);
+      }
+      const at = stamp(now);
+      const updated: BackgroundTaskRecord = {
+        ...found,
+        status,
+        checkpoint:
+          checkpoint !== undefined
+            ? structuredClone(checkpoint)
+            : found.checkpoint,
+        steps: appendStep(found.steps, stepMessage, at),
+        output: output !== undefined ? output : found.output,
+        error: error !== undefined ? error : found.error,
+        finishedAt: TERMINAL_STATUSES.has(status) ? at : found.finishedAt,
+        leaseOwner: null,
+        leaseUntil: null,
+      };
+      tasks.set(id, updated);
+      return Promise.resolve(cloneTask(updated));
+    },
+    releaseLease({ id, owner, checkpoint, stepMessage, retryAt, now }) {
+      const found = tasks.get(id);
+      if (!found || found.leaseOwner !== owner) {
+        return Promise.resolve(null);
+      }
+      const updated: BackgroundTaskRecord = {
+        ...found,
+        checkpoint:
+          checkpoint !== undefined
+            ? structuredClone(checkpoint)
+            : found.checkpoint,
+        steps: appendStep(found.steps, stepMessage, stamp(now)),
+        leaseOwner: retryAt ? "backoff" : null,
+        leaseUntil: retryAt ? retryAt.toISOString() : null,
+      };
+      tasks.set(id, updated);
+      return Promise.resolve(cloneTask(updated));
+    },
+    resumeAfterApproval({ userId, id, checkpoint, stepMessage }) {
+      const found = tasks.get(id);
+      if (
+        !found ||
+        found.userId !== userId ||
+        found.status !== "awaiting_approval"
+      ) {
+        return Promise.resolve(null);
+      }
+      const updated: BackgroundTaskRecord = {
+        ...found,
+        status: "queued",
+        checkpoint: structuredClone(checkpoint),
+        steps: appendStep(found.steps, stepMessage, stamp()),
+        leaseOwner: null,
+        leaseUntil: null,
+      };
+      tasks.set(id, updated);
+      return Promise.resolve(cloneTask(updated));
+    },
+    listRunnable({ now = new Date(), limit = 10 }) {
+      const items = [...tasks.values()]
+        .filter(
+          (t) =>
+            RUNNABLE_STATUSES.has(t.status) && !leaseIsLive(t, now.getTime())
+        )
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        .slice(0, Math.max(1, limit))
+        .map(cloneTask);
+      return Promise.resolve(items);
+    },
+    listChildren({ userId, parentTaskId }) {
+      return Promise.resolve(
+        [...tasks.values()]
+          .filter((t) => t.userId === userId && t.parentTaskId === parentTaskId)
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+          .map(cloneTask)
+      );
+    },
   };
+  return store;
 }
 
 let pgClient: ReturnType<typeof postgres> | undefined;
@@ -226,6 +475,10 @@ function isMissingTable(error: unknown): boolean {
   );
 }
 
+function isoOrNull(value: unknown): string | null {
+  return value ? new Date(value as string).toISOString() : null;
+}
+
 function mapRow(row: Record<string, any>): BackgroundTaskRecord {
   return {
     id: String(row.id),
@@ -240,8 +493,17 @@ function mapRow(row: Record<string, any>): BackgroundTaskRecord {
     output: row.output ? String(row.output) : null,
     error: row.error ? String(row.error) : null,
     createdAt: new Date(row.createdAt).toISOString(),
-    startedAt: row.startedAt ? new Date(row.startedAt).toISOString() : null,
-    finishedAt: row.finishedAt ? new Date(row.finishedAt).toISOString() : null,
+    startedAt: isoOrNull(row.startedAt),
+    finishedAt: isoOrNull(row.finishedAt),
+    chatId: row.chatId ? String(row.chatId) : null,
+    parentTaskId: row.parentTaskId ? String(row.parentTaskId) : null,
+    modelId: row.modelId ? String(row.modelId) : null,
+    runtime: (row.runtime as TaskRuntime) ?? "cloud",
+    origin: (row.origin as TaskOrigin) ?? "chat",
+    checkpoint: row.checkpoint ?? null,
+    leaseUntil: isoOrNull(row.leaseUntil),
+    leaseOwner: row.leaseOwner ? String(row.leaseOwner) : null,
+    attempts: Number(row.attempts ?? 0),
   };
 }
 
@@ -251,15 +513,45 @@ async function readySql() {
   return sql;
 }
 
-export function createPostgresTaskStore(): BackgroundTaskStore {
-  return {
-    async enqueueTask({
+async function guard<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (error) {
+    if (isMissingTable(error)) {
+      throw new TaskStoreUnavailableError("BackgroundTask table missing");
+    }
+    throw error;
+  }
+}
+
+/** jsonb step append done in SQL so concurrent writers never drop a step. */
+function stepJson(message: string, at: string) {
+  return JSON.stringify({ message, timestamp: at });
+}
+
+export function createPostgresTaskStore(): DurableTaskStore {
+  const appendStepSql = (
+    sql: ReturnType<typeof postgres>,
+    message: string | undefined,
+    at: string
+  ) =>
+    message
+      ? sql`"steps" || jsonb_build_array(${stepJson(message, at)}::jsonb || jsonb_build_object('step', jsonb_array_length("steps") + 1))`
+      : sql`"steps"`;
+
+  const store: DurableTaskStore = {
+    enqueueTask({
       userId,
       kind = "executor",
       title,
       prompt,
       riskLevel = "medium",
       scheduleId = null,
+      chatId = null,
+      parentTaskId = null,
+      modelId = null,
+      runtime = "cloud",
+      origin = "chat",
     }) {
       const id = randomUUID();
       const steps: TaskStepLog[] = [
@@ -269,23 +561,20 @@ export function createPostgresTaskStore(): BackgroundTaskStore {
           timestamp: new Date().toISOString(),
         },
       ];
-      try {
+      return guard(async () => {
         const sql = await readySql();
         const [row] = await sql`
-          INSERT INTO "BackgroundTask" ("id", "userId", "kind", "title", "prompt", "status", "riskLevel", "scheduleId", "steps")
-          VALUES (${id}, ${userId}, ${kind}, ${title.trim()}, ${prompt.trim()}, 'queued', ${riskLevel}, ${scheduleId}, ${JSON.stringify(steps)}::jsonb)
+          INSERT INTO "BackgroundTask" ("id", "userId", "kind", "title", "prompt", "status", "riskLevel", "scheduleId", "steps",
+            "chatId", "parentTaskId", "modelId", "runtime", "origin")
+          VALUES (${id}, ${userId}, ${kind}, ${title.trim()}, ${prompt.trim()}, 'queued', ${riskLevel}, ${scheduleId}, ${JSON.stringify(steps)}::jsonb,
+            ${chatId}, ${parentTaskId}, ${modelId}, ${runtime}, ${origin})
           RETURNING *
         `;
         return mapRow(row);
-      } catch (error) {
-        if (isMissingTable(error)) {
-          throw new TaskStoreUnavailableError("BackgroundTask table missing");
-        }
-        throw error;
-      }
+      });
     },
-    async listTasks({ userId, status, limit = 25 }) {
-      try {
+    listTasks({ userId, status, limit = 25 }) {
+      return guard(async () => {
         const sql = await readySql();
         const rows = status
           ? await sql`
@@ -301,15 +590,10 @@ export function createPostgresTaskStore(): BackgroundTaskStore {
               LIMIT ${Math.max(1, limit)}
             `;
         return rows.map(mapRow);
-      } catch (error) {
-        if (isMissingTable(error)) {
-          throw new TaskStoreUnavailableError("BackgroundTask table missing");
-        }
-        throw error;
-      }
+      });
     },
-    async getTask({ userId, id }) {
-      try {
+    getTask({ userId, id }) {
+      return guard(async () => {
         const sql = await readySql();
         const [row] = await sql`
           SELECT * FROM "BackgroundTask"
@@ -317,104 +601,189 @@ export function createPostgresTaskStore(): BackgroundTaskStore {
           LIMIT 1
         `;
         return row ? mapRow(row) : null;
-      } catch (error) {
-        if (isMissingTable(error)) {
-          throw new TaskStoreUnavailableError("BackgroundTask table missing");
+      });
+    },
+    transitionTask({ userId, id, status, stepMessage, output, error }) {
+      return guard(async () => {
+        const sql = await readySql();
+        const now = new Date().toISOString();
+        const terminal = TERMINAL_STATUSES.has(status);
+        const [updated] = await sql`
+          UPDATE "BackgroundTask"
+          SET
+            "status" = ${status},
+            "steps" = ${appendStepSql(sql, stepMessage, now)},
+            "output" = ${output === undefined ? sql`"output"` : output},
+            "error" = ${error === undefined ? sql`"error"` : error},
+            "startedAt" = ${status === "running" ? sql`COALESCE("startedAt", ${now}::timestamptz)` : sql`"startedAt"`},
+            "finishedAt" = ${terminal ? sql`${now}::timestamptz` : sql`"finishedAt"`},
+            "leaseUntil" = ${terminal ? null : sql`"leaseUntil"`},
+            "leaseOwner" = ${terminal ? null : sql`"leaseOwner"`}
+          WHERE "id" = ${id} AND "userId" = ${userId}
+          RETURNING *
+        `;
+        return updated ? mapRow(updated) : null;
+      });
+    },
+    cancelTask({ userId, id }) {
+      return guard(async () => {
+        const sql = await readySql();
+        const now = new Date().toISOString();
+        const [updated] = await sql`
+          UPDATE "BackgroundTask"
+          SET
+            "status" = 'cancelled',
+            "steps" = ${appendStepSql(sql, "Cancelled by owner", now)},
+            "finishedAt" = ${now}::timestamptz,
+            "leaseUntil" = NULL,
+            "leaseOwner" = NULL
+          WHERE "id" = ${id} AND "userId" = ${userId}
+            AND "status" NOT IN ('succeeded', 'failed', 'cancelled')
+          RETURNING *
+        `;
+        if (updated) {
+          return mapRow(updated);
         }
-        throw error;
-      }
+        return await store.getTask({ userId, id });
+      });
     },
-    async transitionTask({ userId, id, status, stepMessage, output, error }) {
-      const existing = await this.getTask({ userId, id });
-      if (!existing) {
-        return null;
-      }
-      const now = new Date().toISOString();
-      const nextSteps = stepMessage
-        ? [
-            ...existing.steps,
-            {
-              step: existing.steps.length + 1,
-              message: stepMessage,
-              timestamp: now,
-            },
-          ]
-        : existing.steps;
-      const startedAt =
-        status === "running" && !existing.startedAt ? now : existing.startedAt;
-      const finishedAt = TERMINAL_STATUSES.has(status)
-        ? now
-        : existing.finishedAt;
-      const nextOutput = output !== undefined ? output : existing.output;
-      const nextError = error !== undefined ? error : existing.error;
-
-      const sql = await readySql();
-      const [updated] = await sql`
-        UPDATE "BackgroundTask"
-        SET
-          "status" = ${status},
-          "steps" = ${JSON.stringify(nextSteps)}::jsonb,
-          "output" = ${nextOutput},
-          "error" = ${nextError},
-          "startedAt" = ${startedAt},
-          "finishedAt" = ${finishedAt}
-        WHERE "id" = ${id} AND "userId" = ${userId}
-        RETURNING *
-      `;
-      return updated ? mapRow(updated) : null;
+    getTaskById(id) {
+      return guard(async () => {
+        const sql = await readySql();
+        const [row] = await sql`
+          SELECT * FROM "BackgroundTask" WHERE "id" = ${id} LIMIT 1
+        `;
+        return row ? mapRow(row) : null;
+      });
     },
-    async cancelTask({ userId, id }) {
-      const existing = await this.getTask({ userId, id });
-      if (!existing) {
-        return null;
-      }
-      if (TERMINAL_STATUSES.has(existing.status)) {
-        return existing;
-      }
-      return await this.transitionTask({
-        userId,
-        id,
-        status: "cancelled",
-        stepMessage: "Cancelled by owner",
+    acquireLease({ id, owner, leaseMs, now = new Date() }) {
+      return guard(async () => {
+        const sql = await readySql();
+        const nowIso = now.toISOString();
+        const until = new Date(now.getTime() + leaseMs).toISOString();
+        // Single-statement compare-and-set: two slices can never both win.
+        const [row] = await sql`
+          UPDATE "BackgroundTask"
+          SET
+            "status" = 'running',
+            "startedAt" = COALESCE("startedAt", ${nowIso}::timestamptz),
+            "leaseOwner" = ${owner},
+            "leaseUntil" = ${until}::timestamptz,
+            "attempts" = "attempts" + 1
+          WHERE "id" = ${id}
+            AND "status" IN ('queued', 'running')
+            AND ("leaseUntil" IS NULL OR "leaseUntil" <= ${nowIso}::timestamptz OR "leaseOwner" = ${owner})
+          RETURNING *
+        `;
+        return row ? mapRow(row) : null;
+      });
+    },
+    saveProgress({ id, owner, checkpoint, stepMessage, leaseMs, now }) {
+      return guard(async () => {
+        const sql = await readySql();
+        const at = now ?? new Date();
+        const [row] = await sql`
+          UPDATE "BackgroundTask"
+          SET
+            "checkpoint" = ${JSON.stringify(checkpoint)}::jsonb,
+            "steps" = ${appendStepSql(sql, stepMessage, at.toISOString())},
+            "leaseUntil" = ${new Date(at.getTime() + leaseMs).toISOString()}::timestamptz
+          WHERE "id" = ${id} AND "status" = 'running' AND "leaseOwner" = ${owner}
+          RETURNING *
+        `;
+        return row ? mapRow(row) : null;
+      });
+    },
+    finishLeased({
+      id,
+      owner,
+      status,
+      checkpoint,
+      stepMessage,
+      output,
+      error,
+      now,
+    }) {
+      return guard(async () => {
+        const sql = await readySql();
+        const at = (now ?? new Date()).toISOString();
+        const terminal = TERMINAL_STATUSES.has(status);
+        const [row] = await sql`
+          UPDATE "BackgroundTask"
+          SET
+            "status" = ${status},
+            "checkpoint" = ${checkpoint === undefined ? sql`"checkpoint"` : sql`${JSON.stringify(checkpoint)}::jsonb`},
+            "steps" = ${appendStepSql(sql, stepMessage, at)},
+            "output" = ${output === undefined ? sql`"output"` : output},
+            "error" = ${error === undefined ? sql`"error"` : error},
+            "finishedAt" = ${terminal ? sql`${at}::timestamptz` : sql`"finishedAt"`},
+            "leaseOwner" = NULL,
+            "leaseUntil" = NULL
+          WHERE "id" = ${id} AND "status" = 'running' AND "leaseOwner" = ${owner}
+          RETURNING *
+        `;
+        return row ? mapRow(row) : null;
+      });
+    },
+    releaseLease({ id, owner, checkpoint, stepMessage, retryAt, now }) {
+      return guard(async () => {
+        const sql = await readySql();
+        const at = (now ?? new Date()).toISOString();
+        const [row] = await sql`
+          UPDATE "BackgroundTask"
+          SET
+            "checkpoint" = ${checkpoint === undefined ? sql`"checkpoint"` : sql`${JSON.stringify(checkpoint)}::jsonb`},
+            "steps" = ${appendStepSql(sql, stepMessage, at)},
+            "leaseOwner" = ${retryAt ? "backoff" : null},
+            "leaseUntil" = ${retryAt ? retryAt.toISOString() : null}
+          WHERE "id" = ${id} AND "leaseOwner" = ${owner}
+          RETURNING *
+        `;
+        return row ? mapRow(row) : null;
+      });
+    },
+    resumeAfterApproval({ userId, id, checkpoint, stepMessage }) {
+      return guard(async () => {
+        const sql = await readySql();
+        const at = new Date().toISOString();
+        const [row] = await sql`
+          UPDATE "BackgroundTask"
+          SET
+            "status" = 'queued',
+            "checkpoint" = ${JSON.stringify(checkpoint)}::jsonb,
+            "steps" = ${appendStepSql(sql, stepMessage, at)},
+            "leaseOwner" = NULL,
+            "leaseUntil" = NULL
+          WHERE "id" = ${id} AND "userId" = ${userId} AND "status" = 'awaiting_approval'
+          RETURNING *
+        `;
+        return row ? mapRow(row) : null;
+      });
+    },
+    listRunnable({ now = new Date(), limit = 10 }) {
+      return guard(async () => {
+        const sql = await readySql();
+        const rows = await sql`
+          SELECT * FROM "BackgroundTask"
+          WHERE "status" IN ('queued', 'running')
+            AND ("leaseUntil" IS NULL OR "leaseUntil" <= ${now.toISOString()}::timestamptz)
+          ORDER BY "createdAt" ASC
+          LIMIT ${Math.max(1, limit)}
+        `;
+        return rows.map(mapRow);
+      });
+    },
+    listChildren({ userId, parentTaskId }) {
+      return guard(async () => {
+        const sql = await readySql();
+        const rows = await sql`
+          SELECT * FROM "BackgroundTask"
+          WHERE "userId" = ${userId} AND "parentTaskId" = ${parentTaskId}
+          ORDER BY "createdAt" ASC
+        `;
+        return rows.map(mapRow);
       });
     },
   };
-}
-
-export async function executeDryRunTask({
-  store,
-  userId,
-  taskId,
-}: {
-  store: BackgroundTaskStore;
-  userId: string;
-  taskId: string;
-}): Promise<BackgroundTaskRecord | null> {
-  const running = await store.transitionTask({
-    userId,
-    id: taskId,
-    status: "running",
-    stepMessage: "Validating task scope and safety boundaries",
-  });
-  if (!running) {
-    return null;
-  }
-
-  if (running.riskLevel === "high" || running.riskLevel === "critical") {
-    return await store.transitionTask({
-      userId,
-      id: taskId,
-      status: "awaiting_approval",
-      stepMessage:
-        "Paused: owner approval required before external or high-impact execution",
-    });
-  }
-
-  return await store.transitionTask({
-    userId,
-    id: taskId,
-    status: "succeeded",
-    stepMessage: "Completed dry-run validation",
-    output: `Dry-run preview succeeded for "${running.title}". Live background worker execution remains paused until connected to the Mac mini worker daemon.`,
-  });
+  return store;
 }
