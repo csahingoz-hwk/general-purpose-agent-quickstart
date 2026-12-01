@@ -5,9 +5,9 @@ import {
   COPILOT_HAIKU,
   HYDROGEN,
   isCopilotFallbackModel,
+  isPremiumModel,
   isVertexModel,
   NEON,
-  type PremiumModelId,
 } from "./catalog";
 import { usageCost } from "./cost";
 
@@ -18,16 +18,21 @@ function sql() {
   return getSharedPostgresClient(process.env.POSTGRES_URL);
 }
 
+/**
+ * One model call to record. D8: there is no amount here — the app never
+ * reserves or caps spend; it only counts what was used, for display.
+ */
 export type Invocation = {
-  model: PremiumModelId;
-  reserveUsd: number;
+  /** The model actually called (text, media or fallback). */
+  model: string;
   fallbackReason?: string;
 };
 export type UsageLedger = {
-  reserve: (call: Invocation) => Promise<string>;
+  /** Start recording a call; returns the id `settle` writes under. */
+  begin: (call: Invocation) => Promise<string>;
   settle: (
     id: string,
-    model: PremiumModelId,
+    model: string,
     outcome: string,
     usage?: LanguageModelV4Usage,
     /** Non-token spend for informational stats only. */
@@ -46,14 +51,14 @@ export function settledEstimate(tokenUsd: number | undefined, extraUsd = 0) {
  * Informational-only call & token recorder.
  * All active models (`gemini-4-hydrogen`, `gemini-4-neon` on Google AI Ultra credit,
  * and `claude-haiku-5.5` on GitHub Copilot subscription) are subscription/credit-covered
- * with zero pay-per-use models, so `reserve` NEVER blocks or enforces an internal cap.
+ * with zero pay-per-use models. Nothing here blocks, reserves or caps (D8).
  */
 export function createUsageLedger(
   userId: string,
   requestId: string
 ): UsageLedger {
   return {
-    reserve({ model, fallbackReason }) {
+    begin({ model, fallbackReason }) {
       const prefix = isVertexModel(model)
         ? "vertex"
         : isCopilotFallbackModel(model)
@@ -68,7 +73,8 @@ export function createUsageLedger(
       if (!db) {
         return;
       }
-      const cost = usage && usageCost(model, usage);
+      const cost =
+        usage && isPremiumModel(model) ? usageCost(model, usage) : null;
       const rawInput = usage?.inputTokens.total ?? cost?.input ?? null;
       const rawCached = usage?.inputTokens.cacheRead ?? cost?.cached ?? null;
       const rawCacheWrite =
@@ -84,7 +90,7 @@ export function createUsageLedger(
         parts.length >= 2 && parts[1] ? parts[1] : crypto.randomUUID();
       const rawReason = parts.length >= 3 ? parts.slice(2).join(":") : "";
 
-      await db`INSERT INTO "ModelUsage" ("id","userId","requestId","model","fallbackReason","reservedUsd","estimatedUsd","inputTokens","cachedInputTokens","cacheWriteTokens","outputTokens","reasoningTokens","usageReported","outcome") VALUES (${rawId},${userId},${requestId},${model},${rawReason || null},${0},${estimatedUsd},${rawInput},${rawCached},${rawCacheWrite},${rawOutput},${rawReasoning},${hasRealTokens},${outcome})`.catch(
+      await db`INSERT INTO "ModelUsage" ("id","userId","requestId","model","fallbackReason","reservedUsd","estimatedUsd","inputTokens","cachedInputTokens","cacheWriteTokens","outputTokens","reasoningTokens","usageReported","outcome") VALUES (${rawId},${userId},${requestId},${model},${rawReason || null},${0 /* legacy NOT NULL column; never read (D8) */},${estimatedUsd},${rawInput},${rawCached},${rawCacheWrite},${rawOutput},${rawReasoning},${hasRealTokens},${outcome})`.catch(
         () => undefined
       );
     },
@@ -115,10 +121,13 @@ export function summarizeCallsByModel(
     bucket.set(baseModel, { calls: 0, inputTokens: 0, outputTokens: 0 });
   }
   for (const row of rows) {
-    const cur = bucket.get(row.model);
-    if (!cur) {
-      continue;
-    }
+    // Phase 3: every recorded model counts (media and fallback included), so
+    // Setup → Usage shows tokens for the model that was actually used.
+    const cur = bucket.get(row.model) ?? {
+      calls: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+    };
     cur.calls += 1;
     cur.inputTokens += Number(row.inputTokens ?? 0);
     cur.outputTokens += Number(row.outputTokens ?? 0);

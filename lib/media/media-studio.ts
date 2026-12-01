@@ -11,7 +11,7 @@ import {
   videoModelChain,
   videoModelLocation,
 } from "@/lib/ai/google-models";
-import { HYDROGEN, LUNA, vertexEnabled } from "@/lib/ai/routing/catalog";
+import { vertexEnabled } from "@/lib/ai/routing/catalog";
 import { createUsageLedger, type UsageLedger } from "@/lib/ai/routing/ledger";
 import {
   getVertexProjectId,
@@ -43,10 +43,6 @@ import {
  * Auth: Vertex (WIF / metadata token) when configured, otherwise the owner's
  * Gemini API key from the vault. Keys stay server-side.
  */
-
-/** Informational spend reservations recorded in ModelUsage (never a cap, D8). */
-export const IMAGE_RESERVE_USD = 0.04;
-export const VIDEO_RESERVE_USD = 0.35;
 
 export const MEDIA_VAULT_SECRET_NAME = "GEMINI_API_KEY";
 
@@ -172,12 +168,12 @@ export type ImageGenerationResult =
       mimeType: string;
       fileId: string;
       fileUrl: string;
-      reservedUsd: number;
-      reservationId: string;
+      /** ModelUsage row id for this call (display only, D8). */
+      usageId: string;
       attempts: ImageAttempt[];
     }
   | {
-      status: "blocked_data_boundary" | "setup_required" | "spend_cap_exceeded";
+      status: "blocked_data_boundary" | "setup_required";
       message: string;
     }
   | {
@@ -285,21 +281,20 @@ export async function generateImage(opts: {
     };
   }
 
-  const ledgerModel = auth.kind === "vertex" ? HYDROGEN : LUNA;
-  const reservedUsd = auth.kind === "vertex" ? 0 : IMAGE_RESERVE_USD;
+  // Housekeeping (Phase 3): usage is recorded under the media model itself.
+  const ledgerModel = primary;
   const ledger =
     opts.ledger ??
     createUsageLedger(opts.userId, opts.requestId ?? randomUUID());
-  const reservationId = await ledger
-    .reserve({
+  const usageId = await ledger
+    .begin({
       model: ledgerModel,
-      reserveUsd: reservedUsd,
       fallbackReason: "media:image",
     })
     .catch(() => `media:${randomUUID()}:image`);
   const settleFailed = (outcome: string) =>
     ledger
-      .settle(reservationId, ledgerModel, outcome, undefined, 0)
+      .settle(usageId, ledgerModel, outcome, undefined, 0)
       .catch(() => null);
 
   const body = JSON.stringify(
@@ -386,8 +381,8 @@ export async function generateImage(opts: {
       ref: saved.storageRef,
       secret: opts.signingSecret,
     });
-    // Settled without token usage so the reservation stays counted.
-    await ledger.settle(reservationId, ledgerModel, "media_image_ok");
+    // Recorded under the image model that answered (display only, D8).
+    await ledger.settle(usageId, usedModel, "media_image_ok");
     return {
       status: "ok",
       kind: "image",
@@ -397,8 +392,7 @@ export async function generateImage(opts: {
       mimeType: image.mimeType,
       fileId: saved.fileId,
       fileUrl: `/api/files/${encodeURIComponent(signedToken)}`,
-      reservedUsd,
-      reservationId,
+      usageId,
       attempts,
     };
   } catch {
@@ -705,11 +699,11 @@ export type VideoGenerationResult =
       model: string;
       prompt: string;
       task: BackgroundTaskRecord;
-      reservedUsd: number;
-      reservationId: string;
+      /** ModelUsage row id for this call (display only, D8). */
+      usageId: string;
     }
   | {
-      status: "blocked_data_boundary" | "setup_required" | "spend_cap_exceeded";
+      status: "blocked_data_boundary" | "setup_required";
       message: string;
     }
   | {
@@ -777,14 +771,14 @@ export async function generateVideo(opts: {
   }
   const mediaAuth = auth;
 
-  const ledgerModel = auth.kind === "vertex" ? HYDROGEN : LUNA;
+  // Housekeeping (Phase 3): usage is recorded under the media model itself.
+  const ledgerModel = primary;
   const ledger =
     opts.ledger ??
     createUsageLedger(opts.userId, opts.requestId ?? randomUUID());
-  const reservationId = await ledger
-    .reserve({
+  const usageId = await ledger
+    .begin({
       model: ledgerModel,
-      reserveUsd: VIDEO_RESERVE_USD,
       fallbackReason: "media:video",
     })
     .catch(() => `media:${randomUUID()}:video`);
@@ -802,7 +796,7 @@ export async function generateVideo(opts: {
     const message =
       "No background runner is attached to poll the video job, so it was not started.";
     await ledger
-      .settle(reservationId, ledgerModel, "media_video_no_runner", undefined, 0)
+      .settle(usageId, ledgerModel, "media_video_no_runner", undefined, 0)
       .catch(() => null);
     task =
       (await taskStore.transitionTask({
@@ -856,7 +850,7 @@ export async function generateVideo(opts: {
     if (!run.ok) {
       const message = `Video generation failed: ${run.failures.join(" | ")}`;
       await ledger
-        .settle(reservationId, ledgerModel, "media_video_failed", undefined, 0)
+        .settle(usageId, ledgerModel, "media_video_failed", undefined, 0)
         .catch(() => null);
       await taskStore
         .transitionTask({
@@ -888,7 +882,7 @@ export async function generateVideo(opts: {
         secret: opts.signingSecret,
       });
       await ledger
-        .settle(reservationId, ledgerModel, "media_video_ok")
+        .settle(usageId, run.model, "media_video_ok")
         .catch(() => null);
       await taskStore.transitionTask({
         userId: opts.userId,
@@ -916,7 +910,6 @@ export async function generateVideo(opts: {
     model: primary,
     prompt: trimmedPrompt,
     task,
-    reservedUsd: VIDEO_RESERVE_USD,
-    reservationId,
+    usageId,
   };
 }

@@ -16,7 +16,6 @@ export type MediaPreviewPayload =
       prompt: string;
       fileUrl: string;
       model: string;
-      reservedUsd: number;
     }
   | {
       status: "queued";
@@ -25,13 +24,11 @@ export type MediaPreviewPayload =
       prompt: string;
       taskId: string;
       model: string;
-      reservedUsd: number;
     }
   | {
       status:
         | "blocked_data_boundary"
         | "setup_required"
-        | "spend_cap_exceeded"
         | "blocked_untrusted_context"
         | "error";
       kind: "image" | "video";
@@ -114,7 +111,6 @@ export function createMediaTools(opts: {
         prompt: res.prompt,
         fileUrl: res.fileUrl,
         model: res.model,
-        reservedUsd: res.reservedUsd,
       };
     },
   });
@@ -170,7 +166,6 @@ export function createMediaTools(opts: {
         prompt: res.prompt,
         taskId: res.task.id,
         model: res.model,
-        reservedUsd: res.reservedUsd,
       };
     },
   });

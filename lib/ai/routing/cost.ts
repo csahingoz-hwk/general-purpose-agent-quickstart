@@ -44,16 +44,7 @@ export function usageCost(model: PremiumModelId, usage: LanguageModelV4Usage) {
   };
 }
 
-/** Conservative reservation, never represented as measured usage. Text-only lane. */
+/** Rough upper bound of the prompt size in tokens (context-window check only). */
 export function inputTokenBound(params: unknown) {
   return Buffer.byteLength(JSON.stringify(params), "utf8") + 4096;
-}
-export function reserveCost(
-  model: PremiumModelId,
-  params: unknown,
-  outputTokens: number
-) {
-  const inputBound = inputTokenBound(params);
-  const p = premiumModels[model];
-  return (inputBound * p.cacheWrite + outputTokens * p.output) / 1_000_000;
 }

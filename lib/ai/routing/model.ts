@@ -21,7 +21,7 @@ import {
   WEB_SEARCH_MAX_CALLS,
   WEB_SEARCH_TOOL_ID,
 } from "./catalog";
-import { inputTokenBound, reserveCost } from "./cost";
+import { inputTokenBound } from "./cost";
 import { gatewaySlug } from "./gateway";
 import {
   type Failure,
@@ -346,7 +346,7 @@ export function createRoutedModel(
     });
     return { kind: "fallback", reason: failure, target };
   }
-  function reserve(
+  function beginCall(
     model: PremiumModelId,
     params: LanguageModelV4CallOptions,
     fallbackReason?: string
@@ -365,9 +365,6 @@ export function createRoutedModel(
     const allowWebSearchOnModel = isSubscriptionBackedZeroCashModel(model)
       ? vertexSearch
       : gateway;
-    const searchChargePerCall = isSubscriptionBackedZeroCashModel(model)
-      ? 0
-      : WEB_SEARCH_COST_USD;
     const searchTools =
       params.tools?.filter(
         (tool) => tool.type === "provider" && tool.id === WEB_SEARCH_TOOL_ID
@@ -386,23 +383,8 @@ export function createRoutedModel(
     ) {
       throw new ModelFailure("tool");
     }
-    return session.ledger.reserve({
-      model,
-      // Search is billed outside token usage on AI Gateway; Vertex AI Google
-      // Search grounding bills to GCP Ultra credit ($0 Gateway allowance).
-      reserveUsd:
-        reserveCost(
-          model,
-          {
-            prompt: params.prompt,
-            tools: params.tools,
-            responseFormat: params.responseFormat,
-          },
-          params.maxOutputTokens ?? premiumModels[model].outputLimit
-        ) +
-        searchTools * WEB_SEARCH_MAX_CALLS * searchChargePerCall,
-      fallbackReason,
-    });
+    // D8: record the call only; nothing is reserved or capped.
+    return session.ledger.begin({ model, fallbackReason });
   }
   /**
    * AI Gateway runs the search internally and the model keeps writing in the same
@@ -453,7 +435,7 @@ export function createRoutedModel(
       for (;;) {
         session.activeModelId = model;
         const opts = options(model, params);
-        const id = await reserve(model, opts, reason);
+        const id = await beginCall(model, opts, reason);
         let usage: LanguageModelV4Usage | undefined;
         let searches = 0;
         try {
@@ -560,7 +542,7 @@ export function createRoutedModel(
               let stepExposed = false;
               let stepToolBoundary = false;
               try {
-                id = await reserve(model, opts, reason);
+                id = await beginCall(model, opts, reason);
                 const result = await getAdapter(model).doStream(opts);
                 currentReader = result.stream.getReader();
                 const structured =

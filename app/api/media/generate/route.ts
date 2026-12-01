@@ -54,11 +54,9 @@ export async function POST(request: Request) {
         ? 200
         : result.status === "blocked_data_boundary"
           ? 403
-          : result.status === "spend_cap_exceeded"
-            ? 429
-            : result.status === "setup_required"
-              ? 428
-              : 502;
+          : result.status === "setup_required"
+            ? 428
+            : 502;
     if (result.status === "ok") {
       // Omit raw base64Png from REST response payload when signed fileUrl is available
       const { base64Png: _omitted, ...rest } = result;
@@ -80,10 +78,8 @@ export async function POST(request: Request) {
       ? 202
       : result.status === "blocked_data_boundary"
         ? 403
-        : result.status === "spend_cap_exceeded"
-          ? 429
-          : result.status === "setup_required"
-            ? 428
-            : 502;
+        : result.status === "setup_required"
+          ? 428
+          : 502;
   return NextResponse.json(result, { status });
 }

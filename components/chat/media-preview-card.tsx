@@ -11,7 +11,6 @@ type MediaCardOutput = {
   taskId?: string;
   operationName?: string;
   model?: string;
-  reservedUsd?: number;
   message?: string;
 };
 
@@ -61,11 +60,6 @@ export function MediaPreviewCard({
                   : "Veo Video Clip")}
           </span>
         </div>
-        {typeof payload.reservedUsd === "number" ? (
-          <span className="rounded-full bg-primary/10 px-2 py-0.5 font-mono text-[11px] text-primary">
-            ${payload.reservedUsd.toFixed(2)} reserved
-          </span>
-        ) : null}
       </div>
 
       {isSuccess && isImage && payload.fileUrl ? (
