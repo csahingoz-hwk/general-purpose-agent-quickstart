@@ -17,6 +17,7 @@ import {
 } from "resumable-stream";
 import { auth } from "@/app/(auth)/auth";
 import { isOwnerIdentity } from "@/lib/access-policy";
+import { MAX_AGENT_STEPS, planAgentStep } from "@/lib/ai/agent-loop-guard";
 import {
   extractFailedToolsFromMessages,
   extractFailedToolsFromModelMessages,
@@ -31,7 +32,6 @@ import {
   resolveUnavailableChoice,
 } from "@/lib/ai/catalog/availability";
 import {
-  budgetModelMessages,
   DEFAULT_REPLY_TOKENS,
   estimateToolSchemaTokens,
   FALLBACK_REQUEST_BUDGET,
@@ -50,6 +50,7 @@ import {
   resolveThreadSummaryStore,
   syncThreadSummary,
 } from "@/lib/ai/context/thread-summary";
+import { budgetWithToolTrimming } from "@/lib/ai/context/trim-tool-results";
 import {
   applyApprovalResponses,
   expirePendingApprovalsOnNewUserTurn,
@@ -1287,7 +1288,9 @@ export async function POST(request: Request) {
             attachmentPrep.messages,
             { tools, ignoreIncompleteToolCalls: true }
           );
-          const prepared = budgetModelMessages({
+          // Shrinks old tool results to fit; throws ContextBudgetError only
+          // when even fully trimmed messages cannot fit.
+          const prepared = budgetWithToolTrimming({
             messages: convertedMessages,
             system: replySystemPrompt,
             toolCount: activeTools.length,
@@ -1295,9 +1298,6 @@ export async function POST(request: Request) {
             maxOutputTokens: replyTokens,
             requestBudget,
           });
-          if (prepared.tooLarge) {
-            throw new Error("chat_context_budget");
-          }
           let stepStartedAtMs = Date.now();
           let emittedTaskStepIndex = 0;
           const stepLabels: Record<string, string> = {
@@ -1332,21 +1332,22 @@ export async function POST(request: Request) {
             createExcalidrawDiagram: "Created interactive Excalidraw diagram",
             generateInfographic: "Rendered infographic PNG on Cloud Computer",
           };
+          // Multi-step agent loop: 0 tools = 1 step; quick single lookup = 3 steps;
+          // webSearch or operator/multi-tool turns = bounded 8-step agent loop
+          // (MAX_AGENT_STEPS). The last allowed step is always text-only.
+          const maxSteps =
+            activeTools.length === 0
+              ? 1
+              : hasOperatorToolOnTurn ||
+                  activeTools.length > 1 ||
+                  activeTools.includes("webSearch")
+                ? MAX_AGENT_STEPS
+                : 3;
           const result = streamText({
             model: getLanguageModel(chatModel),
             instructions: replySystemPrompt,
             messages: prepared.messages,
-            // Multi-step agent loop: 0 tools = 1 step; quick single lookup = 3 steps;
-            // webSearch or operator/multi-tool turns = bounded 8-step agent loop.
-            stopWhen: isStepCount(
-              activeTools.length === 0
-                ? 1
-                : hasOperatorToolOnTurn ||
-                    activeTools.length > 1 ||
-                    activeTools.includes("webSearch")
-                  ? 8
-                  : 3
-            ),
+            stopWhen: isStepCount(maxSteps),
             maxOutputTokens: replyTokens,
             maxRetries: 0,
             // Log safe structured diagnostics only — never upstream request/response bodies, URLs, or secrets.
@@ -1363,28 +1364,51 @@ export async function POST(request: Request) {
             activeTools,
             prepareStep: ({ messages: stepMessages, stepNumber }) => {
               stepStartedAtMs = Date.now();
-              const next = budgetModelMessages({
+              // Circuit breaker + step cap, counted on the untrimmed messages.
+              const plan = planAgentStep({
+                messages: stepMessages,
+                stepNumber,
+                maxSteps,
+                activeTools,
+              });
+              if (plan.textOnly || plan.disabledTools.length > 0) {
+                console.warn("[chat] agent loop guard", {
+                  stepNumber,
+                  reason: plan.reason ?? "tool_disabled",
+                  disabledTools: plan.disabledTools,
+                });
+              }
+              const next = budgetWithToolTrimming({
                 messages: stepMessages,
                 system: replySystemPrompt,
-                toolCount: activeTools.length,
-                toolSchemaTokens,
+                toolCount: plan.activeTools.length,
+                toolSchemaTokens: plan.textOnly ? 0 : toolSchemaTokens,
                 maxOutputTokens: replyTokens,
                 requestBudget,
               });
-              if (next.tooLarge) {
-                throw new Error("chat_context_budget");
-              }
               const stepToolFailures =
                 stepNumber > 0
                   ? extractFailedToolsFromModelMessages(stepMessages)
                   : [];
-              if (stepToolFailures.length > 0) {
-                return {
-                  messages: next.messages,
-                  instructions: `${replySystemPrompt}\n\n${formatTurnToolFailuresBlock(stepToolFailures)}`,
-                };
-              }
-              return { messages: next.messages };
+              const extra = [
+                stepToolFailures.length > 0
+                  ? formatTurnToolFailuresBlock(stepToolFailures)
+                  : "",
+                plan.note,
+              ].filter(Boolean);
+              return {
+                messages: next.messages,
+                ...(extra.length > 0
+                  ? {
+                      instructions: `${replySystemPrompt}\n\n${extra.join("\n\n")}`,
+                    }
+                  : {}),
+                ...(plan.textOnly
+                  ? { activeTools: [], toolChoice: "none" as const }
+                  : plan.disabledTools.length > 0
+                    ? { activeTools: plan.activeTools }
+                    : {}),
+              };
             },
             onStepFinish: ({ toolCalls }) => {
               if (!toolCalls || toolCalls.length === 0) {

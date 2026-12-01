@@ -6,6 +6,11 @@ import {
   runFirecrawlScrape,
   runFirecrawlSearch,
 } from "@/lib/connectors/firecrawl";
+import {
+  createPerStepLimiter,
+  PAGE_CAP_DESCRIPTION,
+  pageCapSkipped,
+} from "./per-step-limit";
 
 function formatFirecrawlModelOutput<T extends { status: string }>(output: T) {
   if (output.status === "setup_required") {
@@ -61,26 +66,30 @@ export function createFirecrawlTools(opts?: {
     toModelOutput: ({ output }) => formatFirecrawlModelOutput(output),
   });
 
+  const scrapeLimiter = createPerStepLimiter();
   const firecrawlScrape = tool({
-    description:
-      "Scrape a single public web URL into clean Markdown with title and publication date via Firecrawl. Use when you already have a specific article, documentation, or pricing page URL.",
+    description: `Scrape a single public web URL into clean Markdown with title and publication date via Firecrawl. Use when you already have a specific article, documentation, or pricing page URL.${PAGE_CAP_DESCRIPTION}`,
     inputSchema: z.object({
       url: z.string().trim().min(8).max(1024),
       onlyMainContent: z.boolean().optional(),
     }),
-    execute: ({ url, onlyMainContent }) =>
-      runFirecrawlScrape({
+    execute: async ({ url, onlyMainContent }, options) => {
+      if (!scrapeLimiter.tryAcquire(options)) {
+        return pageCapSkipped(url);
+      }
+      return await runFirecrawlScrape({
         url,
         onlyMainContent: onlyMainContent ?? true,
         apiKey: opts?.apiKey,
         fetchImpl: opts?.fetchImpl,
-      }),
+      });
+    },
     toModelOutput: ({ output }) => formatFirecrawlModelOutput(output),
   });
 
   const firecrawlCrawlMap = tool({
     description:
-      "Map a website's URLs ('map' mode, fast) or crawl up to 8 pages into clean Markdown ('crawl' mode) via Firecrawl. Prefer 'map' first to discover relevant subpages, then 'firecrawlScrape' on the best 1-3 URLs.",
+      "Map a website's URLs ('map' mode, fast) or crawl up to 8 pages into clean Markdown ('crawl' mode) via Firecrawl. Prefer 'map' first to discover relevant subpages, then 'firecrawlScrape' on the best 1-2 URLs.",
     inputSchema: z.object({
       url: z.string().trim().min(8).max(1024),
       mode: z.enum(["map", "crawl"]).optional(),

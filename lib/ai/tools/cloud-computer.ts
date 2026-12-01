@@ -6,6 +6,7 @@ import {
   validateGroundedNewsPageContent,
 } from "@/lib/ai/grounded-news";
 import {
+  CLOUD_BROWSE_MAX_CHARS,
   classifyCloudCommand,
   cloudBrowsePublicUrl,
   cloudReadWorkspaceFile,
@@ -33,6 +34,11 @@ import {
 } from "@/lib/files/store";
 import { reviewActionRisk } from "@/lib/safety/action-review";
 import { currentApprovedAction } from "@/lib/safety/approved-context";
+import {
+  createPerStepLimiter,
+  PAGE_CAP_DESCRIPTION,
+  pageCapSkipped,
+} from "./per-step-limit";
 
 export function createCloudComputerTools(opts: {
   userId: string;
@@ -375,14 +381,18 @@ export function createCloudComputerTools(opts: {
     },
   });
 
+  const browseLimiter = createPerStepLimiter();
   const cloudBrowseUrl = tool({
-    description:
-      "Open a public web page in headless Chromium on the Cloud Computer, extract readable page content inside an untrusted-content fence, and optionally attach a PNG screenshot. If the page requires login, 2FA, or human verification (CAPTCHA), automatically returns a Screen Handoff card ('I'm here / Not now') — never asks for passwords in chat.",
+    description: `Open a public web page in headless Chromium on the Cloud Computer, extract readable page content (first ${CLOUD_BROWSE_MAX_CHARS} characters) inside an untrusted-content fence, and optionally attach a PNG screenshot. If the page requires login, 2FA, or human verification (CAPTCHA), automatically returns a Screen Handoff card ('I'm here / Not now') — never asks for passwords in chat.${PAGE_CAP_DESCRIPTION}`,
     inputSchema: z.object({
       url: z.string().trim().min(4).max(1024),
       captureScreenshot: z.boolean().default(false).optional(),
     }),
-    execute: async ({ url, captureScreenshot = false }) => {
+    execute: async ({ url, captureScreenshot = false }, options) => {
+      // Synchronous, before any await, so parallel calls in one step count.
+      if (!browseLimiter.tryAcquire(options)) {
+        return pageCapSkipped(url);
+      }
       try {
         const wake = await lifecycle
           .ensureAwakeForTask({ userId })

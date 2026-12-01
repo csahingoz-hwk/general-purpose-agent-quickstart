@@ -6,6 +6,7 @@ import {
   type ToolResultPart,
   type ToolSet,
 } from "ai";
+import { MAX_AGENT_STEPS } from "@/lib/ai/agent-loop-guard";
 import { classifyReplyError } from "@/lib/ai/context/errors";
 import { containsRestrictedWorkData } from "@/lib/connectors/google-workspace";
 import { computeActionDigest } from "@/lib/safety/action-review";
@@ -105,7 +106,7 @@ export type RunSliceOptions = {
   leaseMs?: number;
   /** No new step starts when less than this remains before the deadline. */
   stepReserveMs?: number;
-  /** Loop guard (not a budget): after this many model steps, ask for the answer. */
+  /** Loop guard (not a budget): the model step at this count is text-only (default 8). */
   maxModelSteps?: number;
   cancelPollMs?: number;
 };
@@ -141,7 +142,12 @@ export const DEFAULT_LEASE_MS = 15 * 60 * 1000;
 const CHILD_POLL_SECONDS = 30;
 const TERMINAL = new Set(["succeeded", "failed", "cancelled"]);
 export const DEFAULT_STEP_RESERVE_MS = 120 * 1000;
-export const DEFAULT_MAX_MODEL_STEPS = 40;
+/**
+ * Hard cap on model steps per task run (counted across slices, like chat's
+ * MAX_AGENT_STEPS). The last allowed step is text-only, so the owner always
+ * gets an answer instead of a silent stop.
+ */
+export const DEFAULT_MAX_MODEL_STEPS = MAX_AGENT_STEPS;
 
 export function defaultTaskSystemPrompt(
   task: BackgroundTaskRecord,
@@ -691,7 +697,8 @@ export async function runTaskSlice(
       if (now() + reserve > opts.deadlineAt) {
         return await continueLater(copy.taskSliceContinues, 0, "deadline");
       }
-      const wrapUp = cp.modelCalls >= maxModelSteps;
+      // This call is the last allowed one: no tools, final answer only.
+      const wrapUp = cp.modelCalls + 1 >= maxModelSteps;
       const controller = new AbortController();
       const deadlineTimer = setTimeout(
         () => controller.abort(new Error("task_slice_deadline")),
