@@ -2,12 +2,13 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { NextResponse } from "next/server";
 import { auth } from "@/app/(auth)/auth";
+import { isOwnerSession } from "@/lib/auth/require-owner";
 
 const DEFAULT_HEALTH_PORT = 4319;
 
 export async function GET() {
   const session = await auth();
-  if (!session?.user?.id || session.user.type === "guest") {
+  if (!isOwnerSession(session)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 

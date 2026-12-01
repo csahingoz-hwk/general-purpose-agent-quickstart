@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { auth } from "@/app/(auth)/auth";
 import type { ArtifactKind } from "@/components/chat/artifact";
+import { isOwnerSession } from "@/lib/auth/require-owner";
 import {
   deleteDocumentsByIdAfterTimestamp,
   getDocumentsById,
@@ -29,7 +30,7 @@ export async function GET(request: Request) {
 
   const session = await auth();
 
-  if (!session?.user) {
+  if (!isOwnerSession(session)) {
     return new ChatbotError("unauthorized:document").toResponse();
   }
 
@@ -61,7 +62,7 @@ export async function POST(request: Request) {
 
   const session = await auth();
 
-  if (!session?.user) {
+  if (!isOwnerSession(session)) {
     return new ChatbotError("not_found:document").toResponse();
   }
 
@@ -130,7 +131,7 @@ export async function DELETE(request: Request) {
 
   const session = await auth();
 
-  if (!session?.user) {
+  if (!isOwnerSession(session)) {
     return new ChatbotError("unauthorized:document").toResponse();
   }
 

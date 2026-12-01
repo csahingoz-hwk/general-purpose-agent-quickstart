@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/app/(auth)/auth";
 import { isPickable } from "@/lib/ai/catalog";
+import { isOwnerSession } from "@/lib/auth/require-owner";
 import { createPostgresBotRosterStore } from "@/lib/bots/roster";
 import { isMascotVariant } from "@/lib/mascot";
 
@@ -26,7 +27,7 @@ const upsertBotSchema = z.object({
 
 export async function GET() {
   const session = await auth();
-  if (!session?.user?.id || session.user.type === "guest") {
+  if (!isOwnerSession(session)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -36,7 +37,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   const session = await auth();
-  if (!session?.user?.id || session.user.type === "guest") {
+  if (!isOwnerSession(session)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -61,7 +62,7 @@ export async function POST(request: Request) {
 
 export async function DELETE(request: Request) {
   const session = await auth();
-  if (!session?.user?.id || session.user.type === "guest") {
+  if (!isOwnerSession(session)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 

@@ -120,6 +120,7 @@ import { setSoul } from "@/lib/ai/tools/set-soul";
 import { updateDocument } from "@/lib/ai/tools/update-document";
 import { createVisualStudioTools } from "@/lib/ai/tools/visual-studio";
 import { webSearch } from "@/lib/ai/tools/web-search";
+import { isOwnerSession } from "@/lib/auth/require-owner";
 import {
   composeTeammateSoul,
   createPostgresBotRosterStore,
@@ -172,6 +173,7 @@ import {
   resolveApprovalPreferencesStore,
 } from "@/lib/safety/approval-preferences";
 import { resolveApprovalStore } from "@/lib/safety/approvals";
+import { createProductionReviewer } from "@/lib/safety/auto-review-model";
 import {
   ownerMessagesFrom,
   syncChatApprovalResponses,
@@ -302,7 +304,8 @@ export async function POST(request: Request) {
       getRequestModelAvailability(),
     ]);
 
-    if (!session?.user) {
+    // Owner identity (APP_OWNER_EMAIL), not merely "signed in" (Phase 4).
+    if (!isOwnerSession(session)) {
       return new ChatbotError("unauthorized:chat").toResponse();
     }
 
@@ -1262,6 +1265,7 @@ export async function POST(request: Request) {
                     : [],
                   ownerMessages: ownerMessagesFrom(uiMessages),
                   approvalOrigin: { origin: "chat", originId: id },
+                  reviewer: createProductionReviewer(),
                 })
               : localTools;
           // If explicit "remember this: ..." was already handled deterministically above,
@@ -1606,7 +1610,7 @@ export async function DELETE(request: Request) {
 
   const session = await auth();
 
-  if (!session?.user) {
+  if (!isOwnerSession(session)) {
     return new ChatbotError("unauthorized:chat").toResponse();
   }
 

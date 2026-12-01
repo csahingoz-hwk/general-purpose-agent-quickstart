@@ -1,6 +1,7 @@
 import { after, NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/app/(auth)/auth";
+import { isOwnerSession } from "@/lib/auth/require-owner";
 import {
   generateImage,
   generateVideo,
@@ -24,7 +25,7 @@ export async function POST(request: Request) {
   }
 
   const session = await auth();
-  if (!session?.user?.id || session.user.type === "guest") {
+  if (!isOwnerSession(session)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 

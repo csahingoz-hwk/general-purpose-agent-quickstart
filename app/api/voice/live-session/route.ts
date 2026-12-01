@@ -3,6 +3,7 @@ import { z } from "zod";
 import { auth } from "@/app/(auth)/auth";
 import { resolveLiveCapabilityManifest } from "@/lib/ai/capability-manifest";
 import { vertexEnabled } from "@/lib/ai/routing/catalog";
+import { isOwnerSession } from "@/lib/auth/require-owner";
 import {
   createPostgresBotRosterStore,
   filterFactsForBot,
@@ -39,7 +40,7 @@ const bodySchema = z
 
 export async function POST(request: Request) {
   const session = await auth();
-  if (!session?.user?.id || session.user.type === "guest") {
+  if (!isOwnerSession(session)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   if (!isVoiceEnabled()) {

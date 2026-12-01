@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/app/(auth)/auth";
+import { isOwnerSession } from "@/lib/auth/require-owner";
 import { createPostgresApprovalPreferencesStore } from "@/lib/safety/approval-preferences";
 import { runBrowserSubagentTask } from "@/lib/subagents/browser-agent";
 import {
@@ -43,7 +44,7 @@ const browserTaskSchema = z.object({
 
 export async function POST(request: Request) {
   const session = await auth();
-  if (!session?.user?.id || session.user.type === "guest") {
+  if (!isOwnerSession(session)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 

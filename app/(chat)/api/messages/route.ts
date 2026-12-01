@@ -1,6 +1,7 @@
 import { auth } from "@/app/(auth)/auth";
 import { syncThreadSummary } from "@/lib/ai/context/thread-summary";
 import { markMidFlightToolsInterrupted } from "@/lib/ai/conversation-state";
+import { isOwnerSession } from "@/lib/auth/require-owner";
 import { acquireChatLock } from "@/lib/db/chat-lock";
 import {
   getChatById,
@@ -32,11 +33,12 @@ export async function GET(request: Request) {
     });
   }
 
-  if (!session?.user || session.user.id !== chat.userId) {
+  if (!isOwnerSession(session) || session.user.id !== chat.userId) {
     return Response.json({ error: "forbidden" }, { status: 403 });
   }
 
-  const isReadonly = !session?.user || session.user.id !== chat.userId;
+  const isReadonly =
+    !isOwnerSession(session) || session.user.id !== chat.userId;
   let uiMessages = convertToUIMessages(messages);
 
   // If no live turn holds the chat lock (e.g. after a restart/redeploy),

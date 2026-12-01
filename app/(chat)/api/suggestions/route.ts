@@ -1,4 +1,5 @@
 import { auth } from "@/app/(auth)/auth";
+import { isOwnerSession } from "@/lib/auth/require-owner";
 import { getSuggestionsByDocumentId } from "@/lib/db/queries";
 import { ChatbotError } from "@/lib/errors";
 
@@ -15,7 +16,7 @@ export async function GET(request: Request) {
 
   const session = await auth();
 
-  if (!session?.user) {
+  if (!isOwnerSession(session)) {
     return new ChatbotError("unauthorized:suggestions").toResponse();
   }
 

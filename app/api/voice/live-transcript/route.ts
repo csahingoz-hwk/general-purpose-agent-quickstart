@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/app/(auth)/auth";
+import { isOwnerSession } from "@/lib/auth/require-owner";
 import { containsRestrictedWorkData } from "@/lib/connectors/google-workspace";
 import {
   getChatById,
@@ -31,7 +32,7 @@ const turnSchema = z.object({
 /** Persists one committed live-voice turn into the chat history. */
 export async function POST(request: Request) {
   const session = await auth();
-  if (!session?.user?.id || session.user.type === "guest") {
+  if (!isOwnerSession(session)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 

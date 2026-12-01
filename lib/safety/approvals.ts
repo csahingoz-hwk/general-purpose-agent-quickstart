@@ -158,7 +158,7 @@ export type ConsumeResult =
 export interface ApprovalStore {
   create: (input: CreateApprovalInput) => Promise<ApprovalRecord>;
   get: (opts: { userId: string; id: string }) => Promise<ApprovalRecord | null>;
-  /** Latest live (pending / approved / executed) row for a tool call. */
+  /** Latest row for a tool call that was not superseded by an edit. */
   findForCall: (opts: {
     userId: string;
     origin: ApprovalOrigin;
@@ -224,10 +224,13 @@ function publicCopy(row: MemRow): ApprovalRecord {
   };
 }
 
+/** Every status except `superseded` (an edit replaced that row). */
 const LIVE: ReadonlySet<ApprovalStatus> = new Set([
   "pending",
   "approved",
   "executed",
+  "denied",
+  "expired",
 ]);
 
 export function createInMemoryApprovalStore(): ApprovalStore {
@@ -628,7 +631,7 @@ export function createPostgresApprovalStore(opts?: {
       const [row] = await sql.unsafe(
         `SELECT ${COLUMNS} FROM "Approval"
          WHERE "userId" = $1::uuid AND "origin" = $2 AND "originId" = $3 AND "toolCallId" = $4
-           AND "status" IN ('pending', 'approved', 'executed')
+           AND "status" <> 'superseded'
          ORDER BY "createdAt" DESC LIMIT 1`,
         [userId, origin, originId, toolCallId]
       );

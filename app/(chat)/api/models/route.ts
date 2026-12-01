@@ -6,6 +6,7 @@ import {
 import { getModelAvailability } from "@/lib/ai/model-runtime";
 import { getCapabilities } from "@/lib/ai/models";
 import { copilotFallbackEnabled } from "@/lib/ai/routing/catalog";
+import { isOwnerSession } from "@/lib/auth/require-owner";
 
 /**
  * Every catalogue entry with `available`, `reason` and `connectHref`
@@ -13,7 +14,7 @@ import { copilotFallbackEnabled } from "@/lib/ai/routing/catalog";
  * runnable cloud models) for callers that only need what can answer now.
  */
 export async function GET() {
-  if (!(await auth())) {
+  if (!isOwnerSession(await auth())) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
   const availability = await getModelAvailability();

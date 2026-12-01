@@ -5,6 +5,7 @@ import {
 } from "ai";
 import { differenceInSeconds } from "date-fns";
 import { auth } from "@/app/(auth)/auth";
+import { isOwnerSession } from "@/lib/auth/require-owner";
 import {
   getChatById,
   getMessagesByChatId,
@@ -37,7 +38,7 @@ export async function GET(
   }
 
   const session = await auth();
-  if (!session?.user) {
+  if (!isOwnerSession(session)) {
     return new ChatbotError("unauthorized:chat").toResponse();
   }
 

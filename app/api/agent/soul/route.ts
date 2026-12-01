@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/app/(auth)/auth";
+import { isOwnerSession } from "@/lib/auth/require-owner";
 import { getUserSoul, updateUserSoul } from "@/lib/db/queries";
 
 const MAX_SOUL_LENGTH = 4000;
 
 export async function GET() {
   const session = await auth();
-  if (!session?.user || session.user.type === "guest") {
+  if (!isOwnerSession(session)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   const soul = await getUserSoul({ userId: session.user.id });
@@ -15,7 +16,7 @@ export async function GET() {
 
 export async function PATCH(request: Request) {
   const session = await auth();
-  if (!session?.user || session.user.type === "guest") {
+  if (!isOwnerSession(session)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 

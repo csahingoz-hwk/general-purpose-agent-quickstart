@@ -2,27 +2,14 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireOwnerSession } from "@/lib/auth/require-owner";
 import {
-  normalizeRuleDecision,
   normalizeRuleScope,
-  RuleRejectedError,
   resolveApprovalPreferencesStore,
 } from "@/lib/safety/approval-preferences";
+import { upsertRuleRequest } from "@/lib/safety/rules-api";
 
 const updateSettingsSchema = z.object({
   approvalMode: z.enum(["ask_every_time", "draft_without_asking"]).optional(),
   uiLocale: z.enum(["auto", "en", "tr"]).optional(),
-});
-
-const upsertRuleSchema = z.object({
-  toolName: z.string().trim().min(2).max(80),
-  scope: z.enum(["tool", "class"]).optional(),
-  // Old clients still send always_allow / never_allow: mapped below.
-  decision: z.enum([
-    "allow_automatically",
-    "ask_first",
-    "always_allow",
-    "never_allow",
-  ]),
 });
 
 export async function GET() {
@@ -78,46 +65,24 @@ export async function PUT(request: Request) {
   });
 }
 
-/**
- * Create or change one rule. 400 for "Allow automatically" on any hard-floor
- * class — send, destructive, purchase, install, credential (A4.5) — and for
- * a 21st rule of the same kind (A4.6).
- */
+/** Create or change one rule (400 on hard floor / 21st rule: rules-api.ts). */
 export async function POST(request: Request) {
   const owner = await requireOwnerSession();
   if (!owner.ok) {
     return owner.response;
   }
-
-  let parsed: z.infer<typeof upsertRuleSchema>;
+  let body: unknown;
   try {
-    parsed = upsertRuleSchema.parse(await request.json());
+    body = await request.json();
   } catch {
     return NextResponse.json({ error: "Invalid rule" }, { status: 400 });
   }
-  const decision = normalizeRuleDecision(parsed.decision);
-  if (!decision) {
-    return NextResponse.json({ error: "Invalid rule" }, { status: 400 });
-  }
-
-  const store = resolveApprovalPreferencesStore();
-  try {
-    const rule = await store.setToolRule({
-      userId: owner.userId,
-      toolName: parsed.toolName,
-      scope: normalizeRuleScope(parsed.scope),
-      decision,
-    });
-    return NextResponse.json({ rule }, { status: 201 });
-  } catch (err) {
-    if (err instanceof RuleRejectedError) {
-      return NextResponse.json(
-        { error: err.message, code: err.code },
-        { status: 400 }
-      );
-    }
-    throw err;
-  }
+  const result = await upsertRuleRequest({
+    store: resolveApprovalPreferencesStore(),
+    userId: owner.userId,
+    body,
+  });
+  return NextResponse.json(result.body, { status: result.status });
 }
 
 export async function DELETE(request: Request) {

@@ -4,6 +4,7 @@ import { clearLiveCapabilityManifestCache } from "@/lib/ai/capability-manifest";
 import { isMacModelBridgeOnline } from "@/lib/ai/catalog/availability";
 import { isCopilotTokenConfigured } from "@/lib/ai/copilot-vm-model";
 import { vertexEnabled } from "@/lib/ai/routing/catalog";
+import { isOwnerSession } from "@/lib/auth/require-owner";
 import {
   buildBudgetAlertUrl,
   getVertexCloudBillingStatus,
@@ -53,7 +54,7 @@ export function clearSetupStatusCache(userId?: string): void {
 
 export async function GET(request: Request) {
   const session = await auth();
-  if (!session?.user?.id || session.user.type === "guest") {
+  if (!isOwnerSession(session)) {
     return NextResponse.json(
       { error: "Unauthorized" },
       {

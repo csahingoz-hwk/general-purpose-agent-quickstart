@@ -1,9 +1,10 @@
 import { auth } from "@/app/(auth)/auth";
+import { isOwnerSession } from "@/lib/auth/require-owner";
 import { createTelegramLinkToken } from "@/lib/db/queries";
 
 export async function POST() {
   const session = await auth();
-  if (!session?.user || session.user.type === "guest") {
+  if (!isOwnerSession(session)) {
     return new Response("Unauthorized", { status: 401 });
   }
 

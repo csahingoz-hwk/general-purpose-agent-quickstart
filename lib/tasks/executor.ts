@@ -22,6 +22,7 @@ import {
 import { runWithApprovedAction } from "@/lib/safety/approved-context";
 import { buildApprovalPreview, summarizeAction } from "@/lib/safety/pipeline";
 import { fillCopy, getCopy, type UiLocale } from "@/lib/ui-copy";
+import { runWithVaultUseContext } from "@/lib/vault/secret-use";
 import {
   finalAssistantText,
   initialCheckpoint,
@@ -558,18 +559,20 @@ export async function runTaskSlice(
               if (guard.allowed) {
                 try {
                   const runTool = () =>
-                    (
-                      tool.execute as (
-                        input: unknown,
-                        o: unknown
-                      ) => Promise<unknown>
-                    )(call.input, {
-                      toolCallId: call.toolCallId,
-                      messages: cp.messages,
-                      abortSignal: AbortSignal.timeout(
-                        Math.max(1000, opts.deadlineAt - now())
-                      ),
-                    });
+                    runWithVaultUseContext({ taskId: task.id }, () =>
+                      (
+                        tool.execute as (
+                          input: unknown,
+                          o: unknown
+                        ) => Promise<unknown>
+                      )(call.input, {
+                        toolCallId: call.toolCallId,
+                        messages: cp.messages,
+                        abortSignal: AbortSignal.timeout(
+                          Math.max(1000, opts.deadlineAt - now())
+                        ),
+                      })
+                    );
                   const boundId = consumedId;
                   const value = boundId
                     ? await runWithApprovedAction(

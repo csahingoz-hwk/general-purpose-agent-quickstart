@@ -1,4 +1,5 @@
 import { auth } from "@/app/(auth)/auth";
+import { isOwnerSession } from "@/lib/auth/require-owner";
 import { getUserHomeLocation, setUserHomeLocation } from "@/lib/db/queries";
 import { browserLocation, geocodeCity, reverseGeocode } from "@/lib/location";
 import { type HomeLocation, validTimeZone } from "@/lib/temporal";
@@ -7,7 +8,7 @@ const noStore = { headers: { "Cache-Control": "private, no-store" } };
 
 export async function GET() {
   const session = await auth();
-  if (!session?.user) {
+  if (!isOwnerSession(session)) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
   let home = await getUserHomeLocation({ userId: session.user.id });
@@ -28,7 +29,7 @@ export async function GET() {
 /** Saves a user-chosen city, or coordinates the browser released after an explicit tap. */
 export async function PUT(request: Request) {
   const session = await auth();
-  if (!session?.user) {
+  if (!isOwnerSession(session)) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
   const body = await request.json().catch(() => null);
@@ -59,7 +60,7 @@ export async function PUT(request: Request) {
 
 export async function DELETE() {
   const session = await auth();
-  if (!session?.user) {
+  if (!isOwnerSession(session)) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
   await setUserHomeLocation({ userId: session.user.id, homeLocation: null });

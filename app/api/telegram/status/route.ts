@@ -1,9 +1,10 @@
 import { auth } from "@/app/(auth)/auth";
+import { isOwnerSession } from "@/lib/auth/require-owner";
 import { getTelegramLinkStatus } from "@/lib/db/queries";
 
 export async function GET() {
   const session = await auth();
-  if (!session?.user) {
+  if (!isOwnerSession(session)) {
     return new Response("Unauthorized", { status: 401 });
   }
 

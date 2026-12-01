@@ -1,5 +1,6 @@
 import { auth } from "@/app/(auth)/auth";
 import { summarizeCallsByModel, usageSummary } from "@/lib/ai/routing/ledger";
+import { isOwnerSession } from "@/lib/auth/require-owner";
 import {
   buildBillingConsoleUrl,
   getVertexCloudBillingStatus,
@@ -8,7 +9,7 @@ import {
 
 export async function GET() {
   const session = await auth();
-  if (!session?.user?.id) {
+  if (!isOwnerSession(session)) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
 

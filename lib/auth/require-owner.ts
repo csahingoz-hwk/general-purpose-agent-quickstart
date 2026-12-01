@@ -1,6 +1,7 @@
-import type { Session } from "next-auth";
 import { auth } from "@/app/(auth)/auth";
-import { isOwnerIdentity } from "@/lib/access-policy";
+import { isOwnerSession, type OwnerSession } from "./owner-session";
+
+export { isOwnerSession, type OwnerSession } from "./owner-session";
 
 /**
  * Owner routes (REDESIGN_PLAN §6.1): signed in AND the account is
@@ -8,19 +9,6 @@ import { isOwnerIdentity } from "@/lib/access-policy";
  * this (or `isOwnerIdentity` directly); tests/security/phase4-owner-routes
  * enumerates the route files to keep it that way.
  */
-export type OwnerSession = Session & {
-  user: NonNullable<Session["user"]> & { id: string };
-};
-
-export function isOwnerSession(
-  session: Session | null | undefined
-): session is OwnerSession {
-  return Boolean(
-    session?.user?.id &&
-      isOwnerIdentity(session.user as { email?: unknown; type?: unknown })
-  );
-}
-
 export async function requireOwnerSession(): Promise<
   | { ok: true; session: OwnerSession; userId: string }
   | { ok: false; response: Response }

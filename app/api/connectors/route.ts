@@ -3,6 +3,7 @@ import { auth } from "@/app/(auth)/auth";
 import { clearSetupStatusCache } from "@/app/api/setup-status/route";
 import { clearLiveCapabilityManifestCache } from "@/lib/ai/capability-manifest";
 import { vertexEnabled } from "@/lib/ai/routing/catalog";
+import { isOwnerSession } from "@/lib/auth/require-owner";
 import {
   GITHUB_VAULT_SECRET_NAME,
   isGithubConnectorEnabled,
@@ -23,7 +24,7 @@ import { VOICE_VAULT_SECRET_NAMES } from "@/lib/voice/voice-service";
 
 export async function GET() {
   const session = await auth();
-  if (!session?.user?.id || session.user.type === "guest") {
+  if (!isOwnerSession(session)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -124,7 +125,7 @@ export async function GET() {
 
 export async function DELETE(request: Request) {
   const session = await auth();
-  if (!session?.user?.id || session.user.type === "guest") {
+  if (!isOwnerSession(session)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 

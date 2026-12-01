@@ -490,38 +490,48 @@ export function createInMemoryVaultStore(
     row.keyVersion = sealed.keyVersion;
   };
 
+  /** Errors become rejections, like the Postgres store (never sync throws). */
+  const settle = <T>(fn: () => T): Promise<T> => {
+    try {
+      return Promise.resolve(fn());
+    } catch (err) {
+      return Promise.reject(err);
+    }
+  };
+
   return {
     _rows: rows,
-    upsertSecret({ userId, name, provider = "custom", kind, plaintext }) {
-      const trimmedName = normalizeSecretName(name);
-      const resolvedKind = kind ?? defaultKindFor(provider, trimmedName);
-      const sealed = encryptSecretPayload({
-        userId,
-        name: trimmedName,
-        plaintext,
-        masterKey,
-        kind: resolvedKind,
-      });
-      const existing = rows.get(mapKey(userId, trimmedName));
-      const now = new Date().toISOString();
-      const stored: StoredRow = {
-        id: existing?.id ?? randomUUID(),
-        userId,
-        name: trimmedName,
-        provider: provider.trim() || "custom",
-        kind: resolvedKind,
-        ciphertext: sealed.ciphertext,
-        iv: sealed.iv,
-        authTag: sealed.authTag,
-        keyHint: sealed.keyHint,
-        keyVersion: sealed.keyVersion,
-        lastUsedAt: existing?.lastUsedAt ?? null,
-        createdAt: existing?.createdAt ?? now,
-        updatedAt: now,
-      };
-      rows.set(mapKey(userId, trimmedName), stored);
-      return Promise.resolve(toPublicMetadata(stored));
-    },
+    upsertSecret: ({ userId, name, provider = "custom", kind, plaintext }) =>
+      settle(() => {
+        const trimmedName = normalizeSecretName(name);
+        const resolvedKind = kind ?? defaultKindFor(provider, trimmedName);
+        const sealed = encryptSecretPayload({
+          userId,
+          name: trimmedName,
+          plaintext,
+          masterKey,
+          kind: resolvedKind,
+        });
+        const existing = rows.get(mapKey(userId, trimmedName));
+        const now = new Date().toISOString();
+        const stored: StoredRow = {
+          id: existing?.id ?? randomUUID(),
+          userId,
+          name: trimmedName,
+          provider: provider.trim() || "custom",
+          kind: resolvedKind,
+          ciphertext: sealed.ciphertext,
+          iv: sealed.iv,
+          authTag: sealed.authTag,
+          keyHint: sealed.keyHint,
+          keyVersion: sealed.keyVersion,
+          lastUsedAt: existing?.lastUsedAt ?? null,
+          createdAt: existing?.createdAt ?? now,
+          updatedAt: now,
+        };
+        rows.set(mapKey(userId, trimmedName), stored);
+        return toPublicMetadata(stored);
+      }),
     listSecrets(userId) {
       return Promise.resolve(
         [...rows.values()]
@@ -533,61 +543,63 @@ export function createInMemoryVaultStore(
     deleteSecret({ userId, name }) {
       return Promise.resolve(rows.delete(mapKey(userId, name)));
     },
-    resolveSecret({ userId, name }) {
-      const found = rows.get(mapKey(userId, name));
-      if (!found) {
-        return Promise.resolve(null);
-      }
-      // The row's own userId/name bind the ciphertext: a row moved under
-      // another key or user fails here.
-      const opened = openSecretPayload({
-        userId,
-        name: normalizeSecretName(name),
-        ciphertext: found.ciphertext,
-        iv: found.iv,
-        authTag: found.authTag,
-        keyVersion: found.keyVersion,
-        ...keys(),
-      });
-      if (opened.via !== "current") {
-        reseal(found, opened.plaintext);
-      }
-      found.lastUsedAt = new Date().toISOString();
-      return Promise.resolve(opened.plaintext);
-    },
-    rotateAll() {
-      const ring = requireKeyring(keys());
-      const result: VaultRotationResult = {
-        total: rows.size,
-        rotated: 0,
-        alreadyCurrent: 0,
-        failed: 0,
-        keyVersion: ring.current.version,
-      };
-      for (const row of rows.values()) {
-        if (row.keyVersion === ring.current.version) {
-          result.alreadyCurrent += 1;
-          continue;
+    resolveSecret: ({ userId, name }) =>
+      settle(() => {
+        const found = rows.get(mapKey(userId, name));
+        if (!found) {
+          return null;
         }
-        try {
-          const opened = openSecretPayload({
-            userId: row.userId,
-            name: row.name,
-            ciphertext: row.ciphertext,
-            iv: row.iv,
-            authTag: row.authTag,
-            keyVersion: row.keyVersion,
-            ...keys(),
-          });
-          reseal(row, opened.plaintext);
-          row.updatedAt = new Date().toISOString();
-          result.rotated += 1;
-        } catch {
-          result.failed += 1;
+        // The row's own userId/name bind the ciphertext: a row moved under
+        // another key or user fails here.
+        const opened = openSecretPayload({
+          userId,
+          name: normalizeSecretName(name),
+          ciphertext: found.ciphertext,
+          iv: found.iv,
+          authTag: found.authTag,
+          keyVersion: found.keyVersion,
+          ...keys(),
+        });
+        if (opened.via !== "current") {
+          reseal(found, opened.plaintext);
         }
-      }
-      return Promise.resolve(result);
-    },
+        found.lastUsedAt = new Date().toISOString();
+        return opened.plaintext;
+      }),
+    rotateAll: () =>
+      settle(() => {
+        const ring = requireKeyring(keys());
+        const result: VaultRotationResult = {
+          total: rows.size,
+          rotated: 0,
+          alreadyCurrent: 0,
+          failed: 0,
+          keyVersion: ring.current.version,
+        };
+        for (const row of rows.values()) {
+          if (row.keyVersion === ring.current.version) {
+            result.alreadyCurrent += 1;
+            continue;
+          }
+          try {
+            const opened = openSecretPayload({
+              userId: row.userId,
+              name: row.name,
+              ciphertext: row.ciphertext,
+              iv: row.iv,
+              authTag: row.authTag,
+              keyVersion: row.keyVersion,
+              ...keys(),
+            });
+            reseal(row, opened.plaintext);
+            row.updatedAt = new Date().toISOString();
+            result.rotated += 1;
+          } catch {
+            result.failed += 1;
+          }
+        }
+        return result;
+      }),
   };
 }
 
