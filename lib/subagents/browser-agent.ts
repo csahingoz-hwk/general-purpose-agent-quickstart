@@ -3,6 +3,12 @@ import type {
   BackgroundTaskRecord,
   BackgroundTaskStore,
 } from "@/lib/tasks/runner";
+import {
+  runtimeAvailability,
+  runtimeUnavailableMessage,
+  taskLocale,
+} from "@/lib/tasks/runtime";
+import type { UiLocale } from "@/lib/ui-copy";
 
 export type BrowserActionKind =
   | "navigate"
@@ -172,15 +178,30 @@ export function evaluateBrowserStepSafety(opts: {
   };
 }
 
+/** Runs one verified step in a real browser. Absent: there is no browser. */
+export type BrowserStepExecutor = (
+  step: ProposedBrowserStep
+) => Promise<{ ok: boolean; detail?: string }>;
+
+/**
+ * Validates a proposed browser trace against the safety gates and runs each
+ * allowed step through a real browser runner. Without a cloud browser
+ * runtime (Phase 8) and a runner it fails fast with a clear EN/TR reason:
+ * it never marks a task `succeeded` for a trace nobody executed.
+ */
 export async function runBrowserSubagentTask(opts: {
   store: BackgroundTaskStore;
   userId: string;
   title: string;
   allowedDomains: readonly string[];
   steps: readonly ProposedBrowserStep[];
+  executeStep?: BrowserStepExecutor;
+  locale?: UiLocale | null;
+  env?: Record<string, string | undefined>;
 }): Promise<BackgroundTaskRecord> {
   const executionRuntime =
     opts.steps.length > 2 ? "cloud_run_scale_to_zero" : "ephemeral_single_tab";
+  const locale = taskLocale(opts.title, opts.locale);
 
   let task = await opts.store.enqueueTask({
     userId: opts.userId,
@@ -188,14 +209,30 @@ export async function runBrowserSubagentTask(opts: {
     title: opts.title,
     prompt: `Allowed domains: ${opts.allowedDomains.join(", ")} · Runtime: ${executionRuntime}`,
     riskLevel: "medium",
+    runtime: "cloud-browser",
   });
+
+  const availability = runtimeAvailability("cloud-browser", opts.env);
+  if (!availability.available || !opts.executeStep) {
+    const reason = runtimeUnavailableMessage("needs_cloud_browser", locale);
+    return (
+      (await opts.store.transitionTask({
+        userId: opts.userId,
+        id: task.id,
+        status: "failed",
+        stepMessage: reason,
+        error: reason,
+      })) ?? task
+    );
+  }
+  const executeStep = opts.executeStep;
 
   task =
     (await opts.store.transitionTask({
       userId: opts.userId,
       id: task.id,
       status: "running",
-      stepMessage: `Initialized browser subagent (${executionRuntime}; 8 GB Mac mini protected from multi-tab bloat)`,
+      stepMessage: `Initialized browser subagent (${executionRuntime})`,
     })) ?? task;
 
   for (let i = 0; i < opts.steps.length; i++) {
@@ -228,12 +265,28 @@ export async function runBrowserSubagentTask(opts: {
       );
     }
 
+    const ran = await executeStep(step).catch((err: unknown) => ({
+      ok: false,
+      detail: err instanceof Error ? err.message : "browser step failed",
+    }));
+    if (!ran.ok) {
+      const message = `Step ${i + 1} (${step.action} on ${step.url}) failed: ${ran.detail ?? "no detail"}`;
+      return (
+        (await opts.store.transitionTask({
+          userId: opts.userId,
+          id: task.id,
+          status: "failed",
+          stepMessage: message,
+          error: message,
+        })) ?? task
+      );
+    }
     task =
       (await opts.store.transitionTask({
         userId: opts.userId,
         id: task.id,
         status: "running",
-        stepMessage: `[allowlist:${verdict.normalizedDomain}] Verified ${step.action} on ${step.url}`,
+        stepMessage: `[allowlist:${verdict.normalizedDomain}] Ran ${step.action} on ${step.url}${ran.detail ? ` — ${ran.detail.slice(0, 200)}` : ""}`,
       })) ?? task;
   }
 
@@ -242,8 +295,8 @@ export async function runBrowserSubagentTask(opts: {
       userId: opts.userId,
       id: task.id,
       status: "succeeded",
-      stepMessage: `Completed ${opts.steps.length} verified browser step(s)`,
-      output: `Browser trace validated (${opts.steps.length} step(s), runtime=${executionRuntime}).`,
+      stepMessage: `Ran ${opts.steps.length} verified browser step(s)`,
+      output: `Browser run finished (${opts.steps.length} step(s) executed, runtime=${executionRuntime}).`,
     })) ?? task
   );
 }

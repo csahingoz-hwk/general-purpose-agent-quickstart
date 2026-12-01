@@ -20,8 +20,18 @@ test("browser subagent blocks SSRF, pauses on non-allowlisted domains, password/
 
   // 2. Non-allowlisted domain pauses in awaiting_approval
   const store = createInMemoryTaskStore();
+  // A real runner is injected: these cases test the gates, not the runtime.
+  const executed: string[] = [];
+  const runner = {
+    env: { CLOUD_BROWSER_RUNTIME_ENABLED: "true" },
+    executeStep: (step: { action: string; url: string }) => {
+      executed.push(`${step.action} ${step.url}`);
+      return Promise.resolve({ ok: true, detail: "done" });
+    },
+  };
   const nonAllowlistedTask = await runBrowserSubagentTask({
     store,
+    ...runner,
     userId: "owner-1",
     title: "Check UK rail timetable",
     allowedDomains: ["nationalrail.co.uk"],
@@ -40,6 +50,7 @@ test("browser subagent blocks SSRF, pauses on non-allowlisted domains, password/
   // 3. Password field hard-pauses in awaiting_approval
   const passwordTask = await runBrowserSubagentTask({
     store,
+    ...runner,
     userId: "owner-1",
     title: "Portal read",
     allowedDomains: ["portal.example.com"],
@@ -59,6 +70,7 @@ test("browser subagent blocks SSRF, pauses on non-allowlisted domains, password/
   // 4. Checkout / form submit hard-pauses in awaiting_approval
   const checkoutTask = await runBrowserSubagentTask({
     store,
+    ...runner,
     userId: "owner-1",
     title: "Order groceries",
     allowedDomains: ["shop.example.com"],
@@ -78,6 +90,7 @@ test("browser subagent blocks SSRF, pauses on non-allowlisted domains, password/
   // 5. CAPTCHA challenge is NEVER bypassed -> pauses for human handoff
   const captchaTask = await runBrowserSubagentTask({
     store,
+    ...runner,
     userId: "owner-1",
     title: "Read article",
     allowedDomains: ["news.example.com"],
@@ -97,6 +110,7 @@ test("browser subagent blocks SSRF, pauses on non-allowlisted domains, password/
   // 6. Clean read-only allowlisted flow succeeds and routes >2 steps to Cloud Run scale-to-zero
   const cleanTask = await runBrowserSubagentTask({
     store,
+    ...runner,
     userId: "owner-1",
     title: "Read public docs",
     allowedDomains: ["nextjs.org"],
@@ -108,4 +122,9 @@ test("browser subagent blocks SSRF, pauses on non-allowlisted domains, password/
   });
   assert.equal(cleanTask.status, "succeeded");
   assert.match(cleanTask.output ?? "", /cloud_run_scale_to_zero/);
+  assert.equal(
+    executed.filter((e) => e.includes("nextjs.org")).length,
+    3,
+    "succeeded only after the runner executed every step"
+  );
 });

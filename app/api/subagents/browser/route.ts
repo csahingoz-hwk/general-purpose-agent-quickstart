@@ -1,11 +1,21 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/app/(auth)/auth";
+import { createPostgresApprovalPreferencesStore } from "@/lib/safety/approval-preferences";
 import { runBrowserSubagentTask } from "@/lib/subagents/browser-agent";
 import {
   createPostgresTaskStore,
   TaskStoreUnavailableError,
 } from "@/lib/tasks/runner";
+
+async function ownerUiLocale(userId: string): Promise<"en" | "tr" | null> {
+  const settings = await createPostgresApprovalPreferencesStore()
+    .getSettings(userId)
+    .catch(() => null);
+  return settings?.uiLocale === "en" || settings?.uiLocale === "tr"
+    ? settings.uiLocale
+    : null;
+}
 
 const browserTaskSchema = z.object({
   title: z.string().trim().min(2).max(160),
@@ -39,13 +49,22 @@ export async function POST(request: Request) {
 
   try {
     const parsed = browserTaskSchema.parse(await request.json());
+    // No browser / worktree runner is attached here: the subagent fails fast
+    // with an EN/TR reason (never `succeeded` without real work).
     const task = await runBrowserSubagentTask({
       store: createPostgresTaskStore(),
       userId: session.user.id,
+      locale: await ownerUiLocale(session.user.id),
       title: parsed.title,
       allowedDomains: parsed.allowedDomains,
       steps: parsed.steps,
     });
+    if (task.status === "failed") {
+      return NextResponse.json(
+        { task, error: task.error ?? "Task failed" },
+        { status: 503 }
+      );
+    }
     return NextResponse.json({ task }, { status: 201 });
   } catch (err) {
     if (err instanceof TaskStoreUnavailableError) {

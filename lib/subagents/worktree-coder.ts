@@ -4,6 +4,12 @@ import type {
   BackgroundTaskRecord,
   BackgroundTaskStore,
 } from "@/lib/tasks/runner";
+import {
+  runtimeAvailability,
+  runtimeUnavailableMessage,
+  taskLocale,
+} from "@/lib/tasks/runtime";
+import type { UiLocale } from "@/lib/ui-copy";
 
 const PROTECTED_BRANCHES = new Set([
   "main",
@@ -96,6 +102,8 @@ export async function runWorktreeCoderTask(opts: {
     worktreePath: string;
     baseRef: string;
   }) => Promise<CoderVerificationResult>;
+  locale?: UiLocale | null;
+  env?: Record<string, string | undefined>;
 }): Promise<BackgroundTaskRecord> {
   const baseRef = (opts.baseRef ?? "HEAD").trim();
   const requestPush = opts.requestPush ?? true;
@@ -106,7 +114,28 @@ export async function runWorktreeCoderTask(opts: {
     title: opts.title,
     prompt: opts.prompt,
     riskLevel: requestPush ? "high" : "medium",
+    runtime: "mac",
   });
+
+  // No fake success: without the Mac bridge runtime (Phase 5) and a real
+  // worktree runner nothing can be checked out, built or tested, so stop
+  // with a clear reason instead of "validating" a dry-run plan.
+  const verifyFn = opts.verifyWorkspace;
+  if (!verifyFn || !runtimeAvailability("mac", opts.env).available) {
+    const reason = runtimeUnavailableMessage(
+      "needs_mac_bridge",
+      taskLocale(`${opts.title}\n${opts.prompt}`, opts.locale)
+    );
+    return (
+      (await opts.store.transitionTask({
+        userId: opts.userId,
+        id: task.id,
+        status: "failed",
+        stepMessage: reason,
+        error: reason,
+      })) ?? task
+    );
+  }
 
   const branchVerdict = validateCoderBranchSpec(opts.targetBranch);
   if (!branchVerdict.valid) {
@@ -141,17 +170,6 @@ export async function runWorktreeCoderTask(opts: {
       status: "running",
       stepMessage: `Prepared isolated worktree spec (${branchVerdict.branch} from ${baseRef} -> ${worktreePath})`,
     })) ?? task;
-
-  const verifyFn =
-    opts.verifyWorkspace ??
-    (() =>
-      Promise.resolve({
-        checkPassed: true,
-        testsPassed: true,
-        headCommit: "dry-run-head",
-        summary:
-          "Dry-run worktree plan validated (pnpm check + pnpm test:security serialized).",
-      }));
 
   const verification = await runSerializedVerification(() =>
     verifyFn({

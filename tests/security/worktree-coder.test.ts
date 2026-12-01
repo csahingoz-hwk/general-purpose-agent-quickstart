@@ -45,6 +45,7 @@ test("worktree coding subagent blocks protected branches, fails when tests fail,
     title: "Refactor button",
     prompt: "Adjust padding",
     targetBranch: "agent/refactor-button",
+    env: { MAC_BRIDGE_RUNTIME_ENABLED: "true" },
     verifyWorkspace: () =>
       Promise.resolve({
         checkPassed: true,
@@ -63,6 +64,7 @@ test("worktree coding subagent blocks protected branches, fails when tests fail,
     prompt: "Add unit test",
     targetBranch: "draft/add-helper-test",
     requestPush: true,
+    env: { MAC_BRIDGE_RUNTIME_ENABLED: "true" },
     verifyWorkspace: () =>
       Promise.resolve({
         checkPassed: true,
