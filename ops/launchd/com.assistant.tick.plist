@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  BACKUP minute ticker (D3). Cloud Scheduler is the primary ticker; load this
+  only while Scheduler is paused or broken:
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.assistant.tick.plist
+  __TICK_URL__        e.g. https://<service>/api/cron/tick
+  __AUTH_HEADER_FILE__ a chmod 600 file containing one line:
+                       Authorization: Bearer <CRON_SECRET>
+  The secret never appears in this plist or in process arguments.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.assistant.tick</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/curl</string>
+    <string>--silent</string>
+    <string>--show-error</string>
+    <string>--max-time</string>
+    <string>30</string>
+    <string>--header</string>
+    <string>@__AUTH_HEADER_FILE__</string>
+    <string>--header</string>
+    <string>X-Tick-Source: launchd-backup</string>
+    <string>--output</string>
+    <string>/dev/null</string>
+    <string>--write-out</string>
+    <string>%{http_code}\n</string>
+    <string>__TICK_URL__</string>
+  </array>
+  <key>StartInterval</key>
+  <integer>60</integer>
+  <key>RunAtLoad</key>
+  <false/>
+  <key>StandardOutPath</key>
+  <string>/tmp/com.assistant.tick.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/com.assistant.tick.err</string>
+</dict>
+</plist>

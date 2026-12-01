@@ -22,6 +22,11 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_BASE_PATH: basePath,
     VERIFIED_GROQ_MODELS: process.env.VERIFIED_GROQ_MODELS ?? "",
   },
+  // Cloud Run container (ops/cloudrun/Dockerfile) sets this; Vercel builds
+  // are unchanged.
+  ...(process.env.NEXT_OUTPUT_STANDALONE === "1"
+    ? { output: "standalone" as const }
+    : {}),
   cacheComponents: true,
   partialPrefetching: false,
   devIndicators: false,

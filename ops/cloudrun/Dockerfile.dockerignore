@@ -1,0 +1,11 @@
+.git
+.next
+node_modules
+.vercel
+.env*
+scripts/acceptance/out
+artifacts
+excalidraw
+tutorial
+audit
+*.log
