@@ -92,3 +92,69 @@ pnpm exec tsx scripts/acceptance/phase3-screens.ts
 node /tmp/pglite-check/server.mjs &  pnpm exec tsx scripts/acceptance/phase3-pglite-check.ts
 pnpm exec tsx scripts/acceptance/phase3-carbon-probe.ts   # 2 tiny Vertex calls
 ```
+
+## Cleanup (Phase 3c)
+
+Finishes scope items 1 and 8. Branch `feat/phase-3-model-picker-setup`.
+
+### Removed (scope item 1)
+
+- Files: `lib/ai/groq-model.ts`, `lib/ai/groq-verification.ts`, `lib/ai/routing/gateway.ts`, `scripts/test-premium-routing.ts`.
+- `lib/ai/routing/catalog.ts`: `gpt-6.1-terra` / `gpt-6-luna`, `TERRA` / `LUNA`, `isOpenAIPremiumModel`, `legacyEnabled`, `openAIEnabled`, `gatewayEnabled`, `isSyntheticSdk7FixtureMode`, the Gateway search price. `webSearchLane` is Vertex only; `WEB_SEARCH_TOOL_ID` is now `google.vertex_search`.
+- `lib/ai/routing/model.ts`: the OpenAI Responses adapter, the Gateway adapter and the `gateway` option.
+- `lib/ai/providers.ts`, `lib/ai/model-runtime.ts`, `lib/ai/models.ts`, `app/(chat)/api/chat/route.ts`: every fixture and legacy branch, `SYNTHETIC_SDK7_FIXTURE_MODELS`, the legacy capability entries. The `Readiness` type now lives in `model-runtime.ts`.
+- `lib/ai/tools/web-search.ts`: no longer uses `createGateway`; it is a local provider-executed marker that the Vertex adapter turns into Google Search grounding.
+- `lib/ai/context/budget.ts`: the Groq free-tier minute budget (`GROQ_*`, `followUpBudget`).
+- `scripts/build.ts` and `next.config.ts`: Groq verification and `VERIFIED_GROQ_MODELS`.
+- `@ai-sdk/openai` dependency (`pnpm remove`; the lockfile only loses that package). `.env.example` drops the retired variables. The auth page now says "Vertex AI" instead of "AI Gateway".
+- Retired env names, which no app code reads any more: `OPENAI_API_KEY`, `OPENAI_API_USAGE_ENABLED`, `AI_GATEWAY_USAGE_ENABLED`, `GROQ_API_KEY`, `CHAT_PROVIDER`, `ENABLE_LEGACY_GROQ`, `VERIFIED_GROQ_MODELS`. The owner can delete any of these from Vercel.
+- Left in place (not chat): voice dictation's optional OpenAI transcription, which uses a vault key (`lib/voice/voice-service.ts`), and the AI Gateway transport for live voice.
+
+Chat now runs only on Gemini 4 Hydrogen / Neon (Vertex WIF), with Copilot Claude Haiku 5.5 as the fallback. Mac lanes are still not connected.
+
+### sdk7 fixture
+
+- `tests/sdk7/provider-fixture.ts` answers Google STS and Vertex `generateContent` / `streamGenerateContent` with synthetic responses. It accepts only the synthetic project, OIDC, access and Copilot tokens, and refuses every other non-loopback fetch or WebSocket.
+- `scripts/test-sdk7-integration.sh` exports synthetic Vertex values. These shadow `.env.local`. The script also turns Google sign-in off, unsets relay and GitHub tokens, and refuses any POSTGRES_URL other than `127.0.0.1:55432`.
+- Modes:
+  - default `vertex`: Auto (Hydrogen) and an explicit Gemini 4 Neon pick.
+  - `SDK7_PROVIDER=copilot-fallback`: Vertex returns 503 and a synthetic relay answers as Haiku. This mode covers A3.5 locally.
+- Database: a disposable `embedded-postgres` 17 under `/tmp/sdk7-pg`. PGlite can't run this test: it has a single backend session, so session advisory locks are re-entrant and the lock and concurrency tests can't pass on it.
+
+### Turkish (scope item 8)
+
+- 84 new `routines_*` / `skills_*` keys in `lib/ui-copy.ts`, each in EN and TR. They cover "Test run", "Pause", "Next window", tabs, schedules, event triggers, tasks, connections, toasts and aria labels.
+- Dates follow the UI locale. Task statuses reuse the Tasks labels.
+
+### Verification
+
+| Check | Result |
+|---|---|
+| `pnpm exec tsc --noEmit` | pass |
+| `pnpm check` (biome, 477 files) | pass |
+| `pnpm test:security` (`.vercel/` moved aside and restored) | **344 / 344 pass**. Was 358: 31 legacy-only tests removed, 10 routing tests ported to the Hydrogen → Haiku chain (`routing-chain.test.ts`), 7 new guards (`phase3c-cleanup.test.ts`). |
+| `pnpm test:sdk7-integration` (default) | **pass** (3 pass, 1 skipped: the fallback-only test). Build self-checks: Redis, Cloud Computer and Google connector SKIPPED; Vertex PASS against the fixture; live voice logs a soft FAIL (exit 0) because the fixture blocks its WebSocket. |
+| `SDK7_PROVIDER=copilot-fallback pnpm test:sdk7-integration` | **pass** (2 pass, 2 skipped): 2 Vertex attempts, then one Haiku answer with the backup badge, kept after reload |
+
+New guard tests (`phase3c-cleanup.test.ts`):
+- No code under lib/app/components/hooks/scripts reads a retired env name or imports a Groq/OpenAI/Gateway provider.
+- `@ai-sdk/openai` is gone.
+- Only the Vertex and Haiku lanes exist, and none is `gemini-3.8-flash`.
+- The fixture and script use synthetic values only.
+- The Skills and Routines pages have no hard-coded English labels.
+- EN/TR keys and their placeholders match.
+
+The Phase 3 EN/TR completeness test also covers the new keys.
+
+To re-run:
+
+```
+cd /tmp/sdk7-pg && node server.mjs &      # disposable Postgres on 127.0.0.1:55432
+pnpm test:sdk7-integration
+SDK7_PROVIDER=copilot-fallback pnpm test:sdk7-integration
+```
+
+Still open:
+- The docs under `docs/` (MODEL_ROUTING, AI_SDK_7_MIGRATION, …) still describe the old lanes.
+- `scripts/test-model-readiness-ui.ts` still mocks `/api/models` with Groq-era ids. It was not run.
+- The "Powered by" text on the auth page is English only, as it was before.
