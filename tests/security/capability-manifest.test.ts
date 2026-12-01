@@ -112,9 +112,9 @@ test("Capability manifest lists all 14 wired capabilities, injects into chat & v
   }
 
   // Verify every setupHref anchor corresponds to a real Setup checklist item or route
-  // Phase 3: Setup hub rows are built in lib/setup-status.ts.
-  const setupRouteSrc = `${readFileSync("app/api/setup-status/route.ts", "utf8")}\n${readFileSync("lib/setup-status.ts", "utf8")}`;
-  const setupPageSrc = readFileSync("app/(chat)/setup/page.tsx", "utf8");
+  // Phase 3: Setup hub rows are built in lib/setup-hub.ts.
+  const setupRouteSrc = `${readFileSync("app/api/setup-status/route.ts", "utf8")}\n${readFileSync("lib/setup-hub.ts", "utf8")}`;
+  const setupPageSrc = `${readFileSync("app/(chat)/setup/page.tsx", "utf8")}\n${readFileSync("components/setup/setup-hub.tsx", "utf8")}`;
   assert.match(setupPageSrc, /id=\{`setup-\$\{row\.id\}`\}/);
   // Legacy anchors (`/setup#setup-core_ai` etc.) still land on a row.
   assert.match(setupPageSrc, /id=\{`setup-\$\{legacy\}`\}/);

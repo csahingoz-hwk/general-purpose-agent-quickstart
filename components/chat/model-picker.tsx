@@ -2,7 +2,6 @@
 
 import type { UIMessage } from "ai";
 import { CheckIcon, ChevronDownIcon } from "lucide-react";
-import Link from "next/link";
 import { memo, useState } from "react";
 import useSWR from "swr";
 import {
@@ -106,7 +105,7 @@ function PickerItem({
         )}
       </div>
       {!row.available && row.connectHref ? (
-        <Link
+        <a
           className="pointer-events-auto mt-0.5 inline-flex min-h-8 shrink-0 items-center rounded-full border border-[color:var(--hairline)] bg-background px-3 font-medium text-[12px] text-foreground hover:bg-muted"
           data-testid={`model-connect-${row.id}`}
           href={`${basePath}${row.connectHref}`}
@@ -114,7 +113,7 @@ function PickerItem({
           onPointerDown={(event) => event.stopPropagation()}
         >
           {copy.modelConnect}
-        </Link>
+        </a>
       ) : null}
       {selected && (
         <CheckIcon aria-label="Selected" className="mt-0.5 size-4 shrink-0" />

@@ -245,10 +245,9 @@ test("Bug 1: Firecrawl setup item reflects live FIRECRAWL_API_KEY, hides 2-step 
     assert.match(setupRouteSrc, /Cache-Control.*no-store/);
     assert.match(setupRouteSrc, /resolveSetupStatusWithLiveEnv/);
 
-    const setupPageSrc = readFileSync(
-      resolve(ROOT, "app/(chat)/setup/page.tsx"),
-      "utf8"
-    );
+    const setupPageSrc =
+      // Phase 3: the page renders rows through components/setup/setup-hub.tsx.
+      `${readFileSync(resolve(ROOT, "app/(chat)/setup/page.tsx"), "utf8")}\n${readFileSync(resolve(ROOT, "components/setup/setup-hub.tsx"), "utf8")}`;
     assert.match(setupPageSrc, /cache:\s*"no-store"/);
     // Phase 3: each row shows its status badge; the Firecrawl row's
     // ready/missing text comes from the live env (see setup-hub tests).

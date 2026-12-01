@@ -1248,10 +1248,9 @@ test("Issue 6: Setup page and Firecrawl card use lib/ui-copy.ts with zero hardco
   }
 
   // 6) Source check on Setup page, Setup API, and FirecrawlCard: zero hardcoded English UI literals
-  const setupPageSrc = readFileSync(
-    resolve(ROOT, "app/(chat)/setup/page.tsx"),
-    "utf8"
-  );
+  const setupPageSrc =
+    // Phase 3: the page renders rows through components/setup/setup-hub.tsx.
+    `${readFileSync(resolve(ROOT, "app/(chat)/setup/page.tsx"), "utf8")}\n${readFileSync(resolve(ROOT, "components/setup/setup-hub.tsx"), "utf8")}`;
   assert.match(setupPageSrc, /useUiLocale/);
   // Phase 3: rows are rendered from lib/ui-copy.ts keys (setupRowCopyKeys).
   assert.match(setupPageSrc, /setupRowCopyKeys/);

@@ -1,7 +1,6 @@
 "use client";
 
 import { MonitorSmartphoneIcon } from "lucide-react";
-import Link from "next/link";
 import { copyText } from "@/lib/ai/model-picker";
 import { fillCopy, getCopy, type UiLocale } from "@/lib/ui-copy";
 
@@ -45,13 +44,13 @@ export function ModelConnectCard({
           </p>
         </div>
       </div>
-      <Link
+      <a
         className="inline-flex min-h-11 w-fit items-center rounded-full bg-primary px-4 font-medium text-primary-foreground text-xs hover:bg-primary/90"
         data-testid="model-connect-card-link"
         href={`${basePath}${connectHref}`}
       >
         {copy.modelConnectCardAction}
-      </Link>
+      </a>
     </div>
   );
 }
