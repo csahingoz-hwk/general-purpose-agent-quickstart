@@ -831,6 +831,28 @@ export async function getCronJobByIdAndUser({
   }
 }
 
+/** Phase 3 (A3.2): the routine's model and effort for its next runs. */
+export async function setCronJobModel({
+  id,
+  userId,
+  modelId,
+  effort,
+}: {
+  id: string;
+  userId: string;
+  modelId: string | null;
+  effort: string | null;
+}): Promise<void> {
+  try {
+    await db
+      .update(cronJob)
+      .set({ modelId, effort })
+      .where(and(eq(cronJob.id, id), eq(cronJob.userId, userId)));
+  } catch (_error) {
+    throw new ChatbotError("bad_request:database", "Failed to update cron job");
+  }
+}
+
 export async function setCronJobEnabled({
   id,
   userId,

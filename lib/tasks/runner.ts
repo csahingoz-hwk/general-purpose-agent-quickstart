@@ -48,6 +48,8 @@ export type BackgroundTaskRecord = {
   chatId: string | null;
   parentTaskId: string | null;
   modelId: string | null;
+  /** Phase 3: thinking effort for this task (null = the model's default). */
+  effort: string | null;
   runtime: TaskRuntime;
   origin: TaskOrigin;
   checkpoint: unknown | null;
@@ -66,6 +68,7 @@ export type EnqueueTaskInput = {
   chatId?: string | null;
   parentTaskId?: string | null;
   modelId?: string | null;
+  effort?: string | null;
   runtime?: TaskRuntime;
   origin?: TaskOrigin;
 };
@@ -222,6 +225,7 @@ export function createInMemoryTaskStore(): DurableTaskStore {
       chatId = null,
       parentTaskId = null,
       modelId = null,
+      effort = null,
       runtime = "cloud",
       origin = "chat",
     }) {
@@ -250,6 +254,7 @@ export function createInMemoryTaskStore(): DurableTaskStore {
         chatId,
         parentTaskId,
         modelId,
+        effort,
         runtime,
         origin,
         checkpoint: null,
@@ -501,6 +506,7 @@ function mapRow(row: Record<string, any>): BackgroundTaskRecord {
     chatId: row.chatId ? String(row.chatId) : null,
     parentTaskId: row.parentTaskId ? String(row.parentTaskId) : null,
     modelId: row.modelId ? String(row.modelId) : null,
+    effort: row.effort ? String(row.effort) : null,
     runtime: (row.runtime as TaskRuntime) ?? "cloud",
     origin: (row.origin as TaskOrigin) ?? "chat",
     checkpoint: parseJsonColumn(row.checkpoint) ?? null,
@@ -568,6 +574,7 @@ export function createPostgresTaskStore(): DurableTaskStore {
       chatId = null,
       parentTaskId = null,
       modelId = null,
+      effort = null,
       runtime = "cloud",
       origin = "chat",
     }) {
@@ -583,9 +590,9 @@ export function createPostgresTaskStore(): DurableTaskStore {
         const sql = await readySql();
         const [row] = await sql`
           INSERT INTO "BackgroundTask" ("id", "userId", "kind", "title", "prompt", "status", "riskLevel", "scheduleId", "steps",
-            "chatId", "parentTaskId", "modelId", "runtime", "origin")
+            "chatId", "parentTaskId", "modelId", "effort", "runtime", "origin")
           VALUES (${id}, ${userId}, ${kind}, ${title.trim()}, ${prompt.trim()}, 'queued', ${riskLevel}, ${scheduleId}, ${sql.json(asJson(steps))},
-            ${chatId}, ${parentTaskId}, ${modelId}, ${runtime}, ${origin})
+            ${chatId}, ${parentTaskId}, ${modelId}, ${effort}, ${runtime}, ${origin})
           RETURNING *
         `;
         return mapRow(row);

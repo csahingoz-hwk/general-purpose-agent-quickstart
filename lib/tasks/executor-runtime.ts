@@ -1,7 +1,6 @@
 import "server-only";
 import { after } from "next/server";
 import { getRequestModelAvailability } from "@/lib/ai/model-runtime";
-import { DEFAULT_CHAT_MODEL } from "@/lib/ai/models";
 import { getLanguageModel } from "@/lib/ai/providers";
 import { isPremiumModel } from "@/lib/ai/routing/catalog";
 import { createUsageLedger } from "@/lib/ai/routing/ledger";
@@ -30,7 +29,7 @@ import {
   createPostgresTaskStore,
   type DurableTaskStore,
 } from "./runner";
-import { resolveTaskRuntime } from "./runtime";
+import { resolveTaskRuntime, resolveTaskRuntimeModel } from "./runtime";
 import { buildTaskToolSet } from "./task-tools";
 
 /**
@@ -79,8 +78,13 @@ export function createProductionExecutorDeps(opts?: {
             parentTaskId: parent.id,
             chatId: parent.chatId,
             modelId: parent.modelId,
+            effort: parent.effort,
             origin: parent.origin,
-            runtime: resolveTaskRuntime({ kind, prompt }),
+            runtime: resolveTaskRuntime({
+              kind,
+              prompt,
+              modelId: parent.modelId,
+            }),
           });
           await dispatchTask(child).catch(() => null);
           return child;
@@ -96,8 +100,9 @@ export function createProductionExecutorDeps(opts?: {
         toolBoundary: false,
         fallbackUsed: false,
       };
-      const step = generateTextModelStep((task) =>
-        getLanguageModel(task.modelId ?? DEFAULT_CHAT_MODEL)
+      const step = generateTextModelStep(
+        (task) => getLanguageModel(resolveTaskRuntimeModel(task.modelId)),
+        (task) => task.effort
       );
       return await inferenceSession.run(execution, () => step(args));
     },

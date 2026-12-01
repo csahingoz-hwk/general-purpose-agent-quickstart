@@ -194,9 +194,12 @@ function errorReason(err: unknown): string {
 
 /** Generic one-step model call (AI SDK 7). Tools are schema-only; no execute. */
 export function generateTextModelStep(
-  resolveModel: (task: BackgroundTaskRecord) => LanguageModel
+  resolveModel: (task: BackgroundTaskRecord) => LanguageModel,
+  /** Phase 3: the task's picked effort (A3.2); undefined = model default. */
+  resolveEffort?: (task: BackgroundTaskRecord) => string | null | undefined
 ): RunModelStep {
   return async ({ task, system, messages, tools, abortSignal }) => {
+    const effort = resolveEffort?.(task) ?? undefined;
     const result = await generateText({
       model: resolveModel(task),
       instructions: system,
@@ -204,6 +207,9 @@ export function generateTextModelStep(
       tools,
       maxRetries: 0,
       abortSignal,
+      ...(effort
+        ? { providerOptions: { openai: { reasoningEffort: effort } } }
+        : {}),
     });
     return {
       responseMessages: result.response.messages as ModelMessage[],

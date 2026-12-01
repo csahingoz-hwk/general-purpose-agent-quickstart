@@ -1,5 +1,6 @@
 import { tool } from "ai";
 import { z } from "zod";
+import { normalizeEffort, pickerEntries } from "@/lib/ai/catalog";
 import { containsRestrictedWorkData } from "@/lib/connectors/google-workspace";
 import { reviewActionRisk } from "@/lib/safety/action-review";
 import { decideTaskApproval } from "@/lib/tasks/executor";
@@ -158,6 +159,11 @@ export function inferTaskTarget(
   return "assistant";
 }
 
+const TASK_MODEL_IDS = pickerEntries("task").map((e) => e.id) as [
+  string,
+  ...string[],
+];
+
 export function createDelegateTaskTool(opts: {
   userId: string;
   store?: BackgroundTaskStore;
@@ -165,6 +171,9 @@ export function createDelegateTaskTool(opts: {
   chatId?: string;
   locale?: UiLocale;
   origin?: TaskOrigin;
+  /** Phase 3: the chat's model/effort, used when the owner names none. */
+  defaultModelId?: string | null;
+  defaultEffort?: string | null;
 }) {
   const { userId, hasUntrustedContext = false } = opts;
 
@@ -202,8 +211,27 @@ export function createDelegateTaskTool(opts: {
         .describe(
           "Where to run: 'cloud' (sandboxed Linux VM), 'mac' (Mac mini Tailscale bridge), or 'auto'."
         ),
+      model: z
+        .enum(TASK_MODEL_IDS)
+        .optional()
+        .describe(
+          "Only when the owner names a model for this task (e.g. 'on Neon' → gemini-4-neon, 'on Hydrogen' → gemini-4-hydrogen, 'on Opus' → claude-opus-5.5). Omit otherwise."
+        ),
+      effort: z
+        .enum(["low", "medium", "high", "xhigh"])
+        .optional()
+        .describe(
+          "Only when the owner names a thinking effort ('high effort', 'yüksek efor'). Omit otherwise."
+        ),
     }),
-    execute: async ({ title, prompt, kind = "executor", target = "auto" }) => {
+    execute: async ({
+      title,
+      prompt,
+      kind = "executor",
+      target = "auto",
+      model,
+      effort,
+    }) => {
       if (containsRestrictedWorkData(`${title}\n${prompt}`)) {
         return {
           status: "blocked_data_boundary" as const,
@@ -217,6 +245,7 @@ export function createDelegateTaskTool(opts: {
         kind: kind as BackgroundTaskKind,
         prompt: `${title}\n${prompt}`,
         target,
+        modelId: model ?? null,
       });
       const locale = taskLocale(prompt, opts.locale);
       const copy = getCopy(locale);
@@ -244,6 +273,10 @@ export function createDelegateTaskTool(opts: {
           prompt,
           riskLevel: effectiveRisk,
           chatId: opts.chatId ?? null,
+          modelId: model ?? opts.defaultModelId ?? null,
+          effort: model
+            ? normalizeEffort(model, effort)
+            : (opts.defaultEffort ?? null),
           runtime,
           origin: opts.origin ?? "chat",
         });

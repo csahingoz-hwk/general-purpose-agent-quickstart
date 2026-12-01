@@ -1,3 +1,4 @@
+import { AUTO_MODEL_ID, getCatalogEntry, HYDROGEN_ID } from "@/lib/ai/catalog";
 import { isTurkishMessage } from "@/lib/ai/context/errors";
 import { getCopy, type UiLocale } from "@/lib/ui-copy";
 import type { BackgroundTaskKind, TaskRuntime } from "./runner";
@@ -22,8 +23,14 @@ export function resolveTaskRuntime(opts: {
   kind: BackgroundTaskKind;
   prompt: string;
   target?: "auto" | "cloud" | "mac";
+  /** Phase 3: a task picked onto a Mac lane (Claude, GPT, agy) runs there. */
+  modelId?: string | null;
 }): TaskRuntime {
-  if (opts.target === "mac" || opts.kind === "coding_worktree") {
+  if (
+    opts.target === "mac" ||
+    opts.kind === "coding_worktree" ||
+    getCatalogEntry(opts.modelId)?.runsOn === "mac"
+  ) {
     return "mac";
   }
   if (opts.kind === "browser_agent" || BROWSER_TASK_PATTERN.test(opts.prompt)) {
@@ -36,6 +43,17 @@ export function resolveTaskRuntime(opts: {
     return "mac";
   }
   return "cloud";
+}
+
+/**
+ * The model id the executor calls for a task's stored choice (A3.2):
+ * Auto / none → Hydrogen; a catalogue entry → its runtime id.
+ */
+export function resolveTaskRuntimeModel(modelId: string | null | undefined) {
+  if (!modelId || modelId === AUTO_MODEL_ID) {
+    return HYDROGEN_ID;
+  }
+  return getCatalogEntry(modelId)?.runtimeModelId ?? modelId;
 }
 
 export type RuntimeAvailability =

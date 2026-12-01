@@ -5,6 +5,8 @@ import useSWR from "swr";
 import { SubpageHeader } from "@/components/chat/subpage-header";
 import { toast } from "@/components/chat/toast";
 import { useUiLocale } from "@/hooks/use-ui-locale";
+import { AUTO_MODEL_ID, getCatalogEntry } from "@/lib/ai/catalog";
+import { copyText } from "@/lib/ai/model-picker";
 import type { UiCopy } from "@/lib/ui-copy";
 import { cn, fetcher } from "@/lib/utils";
 
@@ -21,6 +23,8 @@ type TaskRow = {
   finishedAt: string | null;
   parentTaskId: string | null;
   awaitingApproval: { toolName: string; inputPreview: string } | null;
+  modelId?: string | null;
+  effort?: string | null;
 };
 type TasksResponse = { status: string; tasks: TaskRow[] };
 
@@ -58,6 +62,7 @@ function TaskCard({
   busy: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const { locale } = useUiLocale();
   const active = RUNNING.has(task.status) || WAITING.has(task.status);
   return (
     <li className="rounded-xl border border-[color:var(--hairline)] bg-card p-4">
@@ -71,6 +76,14 @@ function TaskCard({
           <p className="mt-0.5 text-muted-foreground text-xs">
             {statusLabel(copy, task.status)} ·{" "}
             {new Date(task.createdAt).toLocaleString()}
+          </p>
+          <p
+            className="mt-0.5 text-muted-foreground text-xs"
+            data-testid={`task-model-${task.id}`}
+          >
+            {getCatalogEntry(task.modelId ?? AUTO_MODEL_ID)?.label[locale] ??
+              task.modelId}
+            {task.effort ? ` · ${copyText(copy, `effort_${task.effort}`)}` : ""}
           </p>
         </button>
         <span

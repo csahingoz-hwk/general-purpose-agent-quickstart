@@ -18,9 +18,11 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
+import { ModelPicker } from "@/components/chat/model-picker";
 import { SubpageHeader } from "@/components/chat/subpage-header";
 import { toast } from "@/components/chat/toast";
 import { useUiLocale } from "@/hooks/use-ui-locale";
+import { AUTO_MODEL_ID, type Effort, isEffort } from "@/lib/ai/catalog";
 import { cn, fetcher } from "@/lib/utils";
 
 type ScheduleRow = {
@@ -34,6 +36,8 @@ type ScheduleRow = {
   lastError: string | null;
   lastOutput: string | null;
   createdAt: string;
+  modelId?: string | null;
+  effort?: string | null;
 };
 
 type PresetItem = {
@@ -251,6 +255,23 @@ function RoutinesPageContent() {
       await mutateSchedules();
     } else {
       toast({ type: "error", description: "Could not update routine." });
+    }
+  }
+
+  async function handleRoutineModel(
+    id: string,
+    modelId: string,
+    effort: Effort | null
+  ) {
+    const response = await fetch(`${basePath}/api/schedules/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ modelId, effort }),
+    });
+    if (response.ok) {
+      await mutateSchedules();
+    } else {
+      toast({ type: "error", description: copy.modelSaveFailed });
     }
   }
 
@@ -634,6 +655,24 @@ function RoutinesPageContent() {
                     <p className="whitespace-pre-wrap text-[15px]">
                       {job.prompt}
                     </p>
+                    <div
+                      className="flex flex-wrap items-center gap-1"
+                      data-testid={`routine-model-${job.id}`}
+                    >
+                      <span className="text-muted-foreground text-xs">
+                        {copy.routineModelLabel}
+                      </span>
+                      <ModelPicker
+                        onChange={(modelId, effort) =>
+                          handleRoutineModel(job.id, modelId, effort)
+                        }
+                        selectedEffort={
+                          isEffort(job.effort) ? job.effort : null
+                        }
+                        selectedModelId={job.modelId ?? AUTO_MODEL_ID}
+                        surface="task"
+                      />
+                    </div>
                     {job.lastOutput && (
                       <p className="whitespace-pre-wrap rounded-xl bg-muted/50 p-3 text-[13px] text-foreground">
                         {job.lastOutput}

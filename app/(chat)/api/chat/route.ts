@@ -1111,6 +1111,9 @@ export async function POST(request: Request) {
                       hasUntrustedContext: hasUntrusted,
                       chatId: id,
                       locale: uiLocale,
+                      // A task inherits this chat's model unless named.
+                      defaultModelId: savedModelId,
+                      defaultEffort: savedEffort,
                     }),
                     ...createCloudComputerTools({
                       userId: session.user.id,

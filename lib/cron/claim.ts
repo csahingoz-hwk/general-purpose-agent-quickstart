@@ -33,6 +33,9 @@ export type ClaimableRoutine = {
   lastOutput: string | null;
   lastError: string | null;
   lastRunTaskId?: string | null;
+  /** Phase 3 (A3.2): the routine's model and effort, used by each run. */
+  modelId?: string | null;
+  effort?: string | null;
 };
 
 export type ClaimedRun = { taskId: string; scheduleId: string; userId: string };
@@ -106,7 +109,13 @@ export async function claimDueRoutinesInMemory(opts: {
       riskLevel: "low",
       scheduleId: r.id,
       origin: "routine",
-      runtime: resolveTaskRuntime({ kind: "routine", prompt: r.prompt }),
+      modelId: r.modelId ?? null,
+      effort: r.effort ?? null,
+      runtime: resolveTaskRuntime({
+        kind: "routine",
+        prompt: r.prompt,
+        modelId: r.modelId,
+      }),
     });
     r.lastRunTaskId = task.id;
     claimed.push({ taskId: task.id, scheduleId: r.id, userId: r.userId });
@@ -129,7 +138,7 @@ export async function claimDueRoutinesAndEnqueue(opts: {
         const txSql = tx as unknown as typeof sql;
         const [due] = await txSql`
           SELECT c."id", c."userId", c."cronExpression", c."timezone", c."prompt",
-                 s."nextEligibleAt"
+                 c."modelId", c."effort", s."nextEligibleAt"
           FROM "CronJob" c
           LEFT JOIN "RoutineCheckInState" s ON s."scheduleId" = c."id"
           WHERE c."enabled" = true AND c."nextRunAt" <= ${now.toISOString()}::timestamptz
@@ -175,16 +184,22 @@ export async function claimDueRoutinesAndEnqueue(opts: {
         const taskId = randomUUID();
         const prompt = String(due.prompt);
         const title = prompt.slice(0, 120) || "Scheduled routine";
-        const runtime = resolveTaskRuntime({ kind: "routine", prompt });
+        const modelId = due.modelId ? String(due.modelId) : null;
+        const effort = due.effort ? String(due.effort) : null;
+        const runtime = resolveTaskRuntime({
+          kind: "routine",
+          prompt,
+          modelId,
+        });
         const steps = [
           { step: 1, message: ROUTINE_ENQUEUED_STEP, timestamp: nowIso },
         ];
         await txSql`
           INSERT INTO "BackgroundTask" (
-            "id", "userId", "kind", "title", "prompt", "status", "riskLevel", "scheduleId", "steps", "origin", "runtime"
+            "id", "userId", "kind", "title", "prompt", "status", "riskLevel", "scheduleId", "steps", "origin", "runtime", "modelId", "effort"
           ) VALUES (
             ${taskId}::uuid, ${String(due.userId)}::uuid, 'routine', ${title}, ${prompt},
-            'queued', 'low', ${String(due.id)}::uuid, ${sql.json(steps)}, 'routine', ${runtime}
+            'queued', 'low', ${String(due.id)}::uuid, ${sql.json(steps)}, 'routine', ${runtime}, ${modelId}, ${effort}
           )
         `;
         await txSql`

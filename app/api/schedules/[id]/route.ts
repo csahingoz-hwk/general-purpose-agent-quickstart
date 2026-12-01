@@ -1,11 +1,13 @@
 import { z } from "zod";
 import { auth } from "@/app/(auth)/auth";
 import { isOwnerIdentity } from "@/lib/access-policy";
+import { isPickable, normalizeEffort } from "@/lib/ai/catalog";
 import { computeNextRunAt } from "@/lib/cron/cron-utils";
 import {
   deleteCronJob,
   getCronJobByIdAndUser,
   setCronJobEnabled,
+  setCronJobModel,
 } from "@/lib/db/queries";
 import { dispatchTask } from "@/lib/tasks/executor-runtime";
 import {
@@ -14,9 +16,20 @@ import {
 } from "@/lib/tasks/runner";
 import { resolveTaskRuntime } from "@/lib/tasks/runtime";
 
-const toggleSchema = z.object({
-  enabled: z.boolean(),
-});
+const toggleSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    /** Phase 3 (A3.2): the routine's model and effort for its next runs. */
+    modelId: z.string().max(64).nullable().optional(),
+    effort: z.enum(["low", "medium", "high", "xhigh"]).nullable().optional(),
+  })
+  .refine(
+    (b) =>
+      b.enabled !== undefined ||
+      b.modelId !== undefined ||
+      b.effort !== undefined,
+    { message: "Nothing to change" }
+  );
 
 const uuidSchema = z.string().uuid();
 
@@ -48,23 +61,43 @@ export async function PATCH(
     return Response.json({ error: "Not found" }, { status: 404 });
   }
 
-  const nextRunAt = body.enabled
-    ? computeNextRunAt(existing.cronExpression, existing.timezone)
-    : undefined;
+  if (body.modelId !== undefined || body.effort !== undefined) {
+    const modelId = body.modelId ?? null;
+    if (modelId !== null && !isPickable(modelId, "task")) {
+      return Response.json({ error: "Unknown model" }, { status: 400 });
+    }
+    await setCronJobModel({
+      id,
+      userId: session.user.id,
+      modelId,
+      effort: modelId ? normalizeEffort(modelId, body.effort) : null,
+    });
+  }
 
-  const updated = await setCronJobEnabled({
-    id,
-    userId: session.user.id,
-    enabled: body.enabled,
-    nextRunAt,
-  });
+  let updated = existing;
+  if (body.enabled !== undefined) {
+    const nextRunAt = body.enabled
+      ? computeNextRunAt(existing.cronExpression, existing.timezone)
+      : undefined;
+    updated =
+      (await setCronJobEnabled({
+        id,
+        userId: session.user.id,
+        enabled: body.enabled,
+        nextRunAt,
+      })) ?? existing;
+  }
+  const fresh =
+    (await getCronJobByIdAndUser({ id, userId: session.user.id })) ?? updated;
 
   return Response.json({
-    schedule: updated
+    schedule: fresh
       ? {
-          id: updated.id,
-          enabled: updated.enabled,
-          nextRunAt: updated.nextRunAt.toISOString(),
+          id: fresh.id,
+          enabled: fresh.enabled,
+          nextRunAt: fresh.nextRunAt.toISOString(),
+          modelId: fresh.modelId ?? null,
+          effort: fresh.effort ?? null,
         }
       : null,
   });

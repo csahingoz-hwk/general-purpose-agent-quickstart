@@ -35,6 +35,8 @@ export async function GET() {
       lastError: j.lastError,
       lastOutput: j.lastOutput,
       createdAt: j.createdAt.toISOString(),
+      modelId: j.modelId ?? null,
+      effort: j.effort ?? null,
     })),
   });
 }
