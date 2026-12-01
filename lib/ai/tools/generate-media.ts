@@ -16,6 +16,7 @@ export type MediaPreviewPayload =
       prompt: string;
       fileUrl: string;
       model: string;
+      costNote?: string;
     }
   | {
       status: "queued";
@@ -111,6 +112,7 @@ export function createMediaTools(opts: {
         prompt: res.prompt,
         fileUrl: res.fileUrl,
         model: res.model,
+        costNote: res.costNote,
       };
     },
   });

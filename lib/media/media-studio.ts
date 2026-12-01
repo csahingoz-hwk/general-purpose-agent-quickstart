@@ -155,6 +155,10 @@ const GEMINI_API = "https://generativelanguage.googleapis.com/v1beta";
 // Images
 // ---------------------------------------------------------------------------
 
+/** Every finished image is one paid Google image-model call. */
+export const IMAGE_COST_NOTE =
+  "Cost: this image was one paid Google image-model call; it is logged under Usage.";
+
 export type ImageAttempt = { model: string; status: number | "error" };
 
 export type ImageGenerationResult =
@@ -171,6 +175,8 @@ export type ImageGenerationResult =
       /** ModelUsage row id for this call (display only, D8). */
       usageId: string;
       attempts: ImageAttempt[];
+      /** Short plain-language cost note for the reply. */
+      costNote: string;
     }
   | {
       status: "blocked_data_boundary" | "setup_required";
@@ -394,6 +400,7 @@ export async function generateImage(opts: {
       fileUrl: `/api/files/${encodeURIComponent(signedToken)}`,
       usageId,
       attempts,
+      costNote: IMAGE_COST_NOTE,
     };
   } catch {
     await settleFailed("media_image_store_error");
@@ -766,7 +773,8 @@ export async function generateVideo(opts: {
   if (!auth) {
     return {
       status: "setup_required",
-      message: "Video generation isn't active on this server yet.",
+      message:
+        "Video generation isn't connected yet — nothing was started or charged.",
     };
   }
   const mediaAuth = auth;
@@ -794,7 +802,7 @@ export async function generateVideo(opts: {
 
   if (!opts.background) {
     const message =
-      "No background runner is attached to poll the video job, so it was not started.";
+      "Video generation isn't connected yet (no background runner to poll the job), so nothing was started.";
     await ledger
       .settle(usageId, ledgerModel, "media_video_no_runner", undefined, 0)
       .catch(() => null);
