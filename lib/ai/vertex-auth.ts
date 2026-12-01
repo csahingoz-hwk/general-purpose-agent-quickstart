@@ -47,8 +47,8 @@ export function getVertexWorkloadAudience(): string | null {
  * during Vercel builds / local `vercel env pull`.
  *
  * Deliberately NEVER reads GEMINI_API_KEY or AI Studio keys (whose prepaid
- * credit is empty); Vertex AI calls bill strictly to GCP project
- * `project-cd0bc64c-0025-446c-b41` (`0140A2-72DEB2-62EDCD` Ultra Cloud credit).
+ * credit is empty); Vertex AI calls bill strictly to
+ * the owner's Google Cloud project (Ultra Cloud credit).
  */
 export function resolveVercelOidcJwt(): string | null {
   try {

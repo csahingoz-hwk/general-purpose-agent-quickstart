@@ -181,7 +181,7 @@ export async function transcribeVoiceMemo(opts: {
   }
 
   // Primary zero-key production route: Google Cloud Vertex AI transcription model
-  // via WIF (`0140A2-72DEB2-62EDCD` Google AI Ultra credit — zero pay-per-use APIs).
+  // via WIF Google AI Ultra credit — zero pay-per-use APIs).
   if (canUseVertex) {
     const projectId = getVertexProjectId();
     const accessToken = await getVertexWifAccessToken(fetchFn).catch(

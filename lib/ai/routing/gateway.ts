@@ -112,7 +112,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
  * Establish readiness for the Gateway fallback lane (`openai/gpt-6.1-terra`).
  * Note: Google Gemini 4 models (`gemini-4-hydrogen`, `gemini-4-neon`) run on
  * Vertex AI via WIF (not Gateway) in production so they bill to the Google AI
- * Ultra Cloud credit (`0140A2-72DEB2-62EDCD`).
+ * Ultra Cloud credit.
  */
 export async function discoverGatewayReadiness({
   provider,

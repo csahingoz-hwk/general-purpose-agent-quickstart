@@ -500,7 +500,7 @@ export type LiveTokenGrant = {
 
 /**
  * Mints a zero-key Google Cloud Vertex AI `BidiGenerateContent` grant for
- * `gemini-3.8-live` via Workload Identity Federation (`0140A2-72DEB2-62EDCD`
+ * `gemini-3.8-live` via Workload Identity Federation
  * Google AI Ultra Cloud credit — zero paid AI Gateway credits).
  * Falls back to a single-use Google Direct ephemeral token only when Vertex WIF
  * is absent and an explicit `GEMINI_API_KEY` is provided.

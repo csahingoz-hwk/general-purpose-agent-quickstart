@@ -148,7 +148,7 @@ async function syntheticSdk7Availability(): Promise<Readiness> {
  * no OpenAI/Anthropic API keys, no Antigravity/ChatGPT/Claude consumer hacks).
  *
  * Chain:
- * - Default: `gemini-4-hydrogen` (Vertex AI on Ultra credit `0140A2-72DEB2-62EDCD`)
+ * - Default: `gemini-4-hydrogen` (Vertex AI on Ultra credit
  * - Escalation: `gemini-4-neon` (Vertex AI on Ultra credit)
  * - Fallback ONLY on Vertex failure/timeout: `claude-haiku-5.5` via GitHub Copilot SDK
  *   on the Cloud VM bridge (`assistant-computer-01`).

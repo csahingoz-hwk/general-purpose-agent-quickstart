@@ -4,7 +4,7 @@ import { isVertexWifConfigured } from "../vertex-auth";
 /**
  * Model pricing & budget catalog.
  * - `gemini-4-hydrogen` and `gemini-4-neon` execute directly on Google Cloud
- *   Vertex AI (`project-cd0bc64c-0025-446c-b41`, billing `0140A2-72DEB2-62EDCD`
+ *   Vertex AI (the owner's Google Cloud project and billing account
  *   covered by the $40/mo Google AI Ultra credit), so they consume $0 of the
  *   Vercel AI Gateway / OpenAI cash allowance (`input/output = 0` in the
  *   Gateway spend cap ledger).
@@ -80,7 +80,7 @@ export type VertexModelId = "gemini-4-hydrogen" | "gemini-4-neon";
 /**
  * AI Gateway DeepSeek Search: USD 0.75 per 1,000 billable requests when routed
  * through AI Gateway (`gpt-6.1-terra`). Vertex AI models use native Vertex
- * Google Search grounding billed to `0140A2-72DEB2-62EDCD` Ultra credit.
+ * Google Search grounding billed to Ultra credit.
  */
 export const WEB_SEARCH_COST_USD = 0.000_75;
 export const WEB_SEARCH_MAX_CALLS = 8;
