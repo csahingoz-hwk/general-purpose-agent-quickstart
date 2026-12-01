@@ -449,6 +449,53 @@ const en = {
   htmlCopied: "Copied",
   htmlGenerating: "Writing the page…",
   htmlFrameTitle: "Page preview",
+  taskNeedsMacBridge:
+    "This task needs the Mac mini bridge, which isn't set up yet, so it was stopped instead of pretending to run.",
+  taskNeedsCloudBrowser:
+    "This task needs the cloud browser, which isn't set up yet, so it was stopped instead of pretending to run.",
+  taskQueuedBackground:
+    "Started in the background. You can close this page; follow it in Tasks.",
+  taskQueuedForTick:
+    "Queued. It starts on the next scheduler tick; follow it in Tasks.",
+  taskAwaitingApprovalFor: "Waiting for your approval before running {tool}.",
+  taskApprovalDenied: "You declined {tool}; it was not run.",
+  taskCancelledByOwner: "Cancelled by you.",
+  taskSliceContinues:
+    "This run reached its time limit; the task continues in a new run from the last saved step.",
+  taskModelFailed:
+    "The model call failed ({reason}), so the task stopped. Nothing was marked done.",
+  taskModelRetrying:
+    "The model is busy ({reason}); the task will retry from the last saved step.",
+  taskNoModelReply:
+    "The task ended without a model reply, so it was marked failed instead of done.",
+  taskToolInterrupted:
+    "{tool} was mid-flight when the server restarted; it was not run again so nothing repeats.",
+  taskDataBoundary:
+    "Stopped: employer/Korn Ferry material cannot be queued to background tasks.",
+  taskWaitingForChildren: "Waiting for {count} sub-tasks to finish.",
+  taskStepStarted: "Run {n} started",
+  taskStepModel: "Model step {n} ({model})",
+  taskStepTool: "Ran {tool}",
+  taskStepToolFailed: "{tool} failed",
+  taskStepFinished: "Finished",
+  taskApprovedByOwner: "Approved by you; continuing.",
+  tasksPageTitle: "Tasks",
+  tasksRunning: "Running",
+  tasksWaitingOnYou: "Waiting on you",
+  tasksDone: "Done",
+  tasksEmpty: "Nothing here.",
+  tasksCancel: "Cancel",
+  tasksApprove: "Approve",
+  tasksDeny: "Deny",
+  tasksSteps: "Steps",
+  tasksSubtasks: "Sub-tasks",
+  tasksLoadFailed: "Tasks could not be loaded.",
+  tasksStatusQueued: "Queued",
+  tasksStatusRunning: "Running",
+  tasksStatusAwaiting: "Needs approval",
+  tasksStatusSucceeded: "Done",
+  tasksStatusFailed: "Failed",
+  tasksStatusCancelled: "Cancelled",
 } as const;
 
 type Widen<T> = T extends string
@@ -899,6 +946,53 @@ const tr: UiCopy = {
   htmlCopied: "Kopyalandı",
   htmlGenerating: "Sayfa yazılıyor…",
   htmlFrameTitle: "Sayfa önizlemesi",
+  taskNeedsMacBridge:
+    "Bu görev Mac mini köprüsünü gerektiriyor; köprü henüz kurulmadığı için görev çalışıyormuş gibi yapılmadı, durduruldu.",
+  taskNeedsCloudBrowser:
+    "Bu görev bulut tarayıcıyı gerektiriyor; tarayıcı henüz kurulmadığı için görev çalışıyormuş gibi yapılmadı, durduruldu.",
+  taskQueuedBackground:
+    "Arka planda başladı. Bu sayfayı kapatabilirsin; Görevler'den takip et.",
+  taskQueuedForTick:
+    "Sıraya alındı. Bir sonraki zamanlayıcı turunda başlayacak; Görevler'den takip et.",
+  taskAwaitingApprovalFor: "{tool} çalıştırılmadan önce onayını bekliyor.",
+  taskApprovalDenied: "{tool} için onay vermedin; çalıştırılmadı.",
+  taskCancelledByOwner: "Sen iptal ettin.",
+  taskSliceContinues:
+    "Bu çalıştırma süre sınırına ulaştı; görev son kaydedilen adımdan yeni bir çalıştırmada devam ediyor.",
+  taskModelFailed:
+    "Model çağrısı başarısız oldu ({reason}), bu yüzden görev durdu. Hiçbir şey tamamlandı olarak işaretlenmedi.",
+  taskModelRetrying:
+    "Model şu an meşgul ({reason}); görev son kaydedilen adımdan yeniden denenecek.",
+  taskNoModelReply:
+    "Görev model yanıtı olmadan bitti, bu yüzden tamamlandı değil başarısız olarak işaretlendi.",
+  taskToolInterrupted:
+    "{tool} sunucu yeniden başlarken yarıdaydı; bir şey tekrarlanmasın diye yeniden çalıştırılmadı.",
+  taskDataBoundary:
+    "Durduruldu: işveren/Korn Ferry materyali arka plan görevlerine gönderilemez.",
+  taskWaitingForChildren: "{count} alt görevin bitmesi bekleniyor.",
+  taskStepStarted: "{n}. çalıştırma başladı",
+  taskStepModel: "Model adımı {n} ({model})",
+  taskStepTool: "{tool} çalıştırıldı",
+  taskStepToolFailed: "{tool} başarısız oldu",
+  taskStepFinished: "Bitti",
+  taskApprovedByOwner: "Onayladın; devam ediliyor.",
+  tasksPageTitle: "Görevler",
+  tasksRunning: "Çalışıyor",
+  tasksWaitingOnYou: "Seni bekliyor",
+  tasksDone: "Bitti",
+  tasksEmpty: "Burada bir şey yok.",
+  tasksCancel: "İptal et",
+  tasksApprove: "Onayla",
+  tasksDeny: "Reddet",
+  tasksSteps: "Adımlar",
+  tasksSubtasks: "Alt görevler",
+  tasksLoadFailed: "Görevler yüklenemedi.",
+  tasksStatusQueued: "Sırada",
+  tasksStatusRunning: "Çalışıyor",
+  tasksStatusAwaiting: "Onay gerekiyor",
+  tasksStatusSucceeded: "Bitti",
+  tasksStatusFailed: "Başarısız",
+  tasksStatusCancelled: "İptal edildi",
 };
 
 export const uiCopy: { readonly en: UiCopy; readonly tr: UiCopy } = {
@@ -1354,4 +1448,14 @@ export function formatSetupChecklistItemCopy(
         secondaryExternalLabel: item.secondaryExternalLabel,
       };
   }
+}
+
+/** Fills `{name}` placeholders in a copy string. */
+export function fillCopy(
+  template: string,
+  values: Record<string, string | number>
+): string {
+  return template.replace(/\{(\w+)\}/g, (match, key: string) =>
+    key in values ? String(values[key]) : match
+  );
 }

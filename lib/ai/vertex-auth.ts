@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { getMetadataAccessToken, isCloudRun } from "@/lib/gcp/metadata";
 
 const REQUEST_CONTEXT_SYMBOL = Symbol.for("@vercel/request-context");
 
@@ -84,6 +85,9 @@ export function resolveVercelOidcJwt(): string | null {
 }
 
 export function isVertexWifConfigured(): boolean {
+  if (getVertexProjectId() && isCloudRun()) {
+    return true;
+  }
   return Boolean(getVertexProjectId() && getVertexWorkloadAudience());
 }
 
@@ -117,6 +121,10 @@ export async function getVertexWifAccessToken(
   const configuredAudience = getVertexWorkloadAudience();
   const oidcJwt = resolveVercelOidcJwt();
 
+  // Cloud Run (Phase 2): the service account's own token, no WIF exchange.
+  if (!oidcJwt && projectId && isCloudRun()) {
+    return await getMetadataAccessToken(fetcher);
+  }
   if (!projectId || !configuredAudience) {
     throw Object.assign(new Error("vertex_wif_not_configured"), {
       statusCode: 401,

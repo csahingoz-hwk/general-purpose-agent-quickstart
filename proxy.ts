@@ -30,6 +30,7 @@ export async function proxy(request: NextRequest) {
     pathname === "/api/auth" ||
     pathname.startsWith("/api/auth/") ||
     pathname === "/api/cron/tick" ||
+    (request.method === "POST" && pathname === "/api/tasks/run") ||
     pathname === "/api/telegram-webhook" ||
     (request.method === "POST" && pathname.startsWith("/api/webhooks/")) ||
     (request.method === "GET" &&

@@ -1,4 +1,5 @@
 import "server-only";
+import { isCloudRun } from "@/lib/gcp/metadata";
 import { GROQ_BASE_URL, parseVerification } from "./groq-verification";
 import { chatModels, SYNTHETIC_SDK7_FIXTURE_MODELS } from "./models";
 import {
@@ -234,7 +235,8 @@ export function getRequestModelAvailability() {
     });
   }
   const hasVertex = vertexEnabled();
-  const hasOidcJwt = hasVertex && Boolean(resolveVercelOidcJwt());
+  const hasOidcJwt =
+    hasVertex && (Boolean(resolveVercelOidcJwt()) || isCloudRun());
   const hasCopilot = copilotFallbackEnabled();
   if (hasOidcJwt || hasCopilot) {
     if (hasOidcJwt) {
