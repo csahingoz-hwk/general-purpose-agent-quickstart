@@ -1034,6 +1034,8 @@ export async function POST(request: Request) {
                     delegateTask: createDelegateTaskTool({
                       userId: session.user.id,
                       hasUntrustedContext: hasUntrusted,
+                      chatId: id,
+                      locale: uiLocale,
                     }),
                     ...createCloudComputerTools({
                       userId: session.user.id,

@@ -165,7 +165,7 @@ test("Step 1 (36 natural EN/TR prompts): capability-group routing, zero-tool chi
   }
 });
 
-test("Step 1: delegateTask pauses on untrusted context or destructive prompt, and executeApprovedTask completes cleanly", async () => {
+test("Step 1: delegateTask pauses on untrusted context or destructive prompt, and approval resumes it (queued, never canned success)", async () => {
   const store = createInMemoryTaskStore();
 
   // Untrusted context forces awaiting_approval even on benign prompt
@@ -185,13 +185,13 @@ test("Step 1: delegateTask pauses on untrusted context or destructive prompt, an
   assert.equal(paused.status, "awaiting_approval");
   assert.ok(paused.digest && paused.digest.length === 64);
 
-  // 1-tap owner approval executes and transitions task to succeeded
+  // 1-tap owner approval hands the task back to the executor: queued, not done.
   const executed = await executeApprovedTask({
     userId: "owner-1",
     taskId: paused.task.id,
     store,
   });
   assert.ok(executed);
-  assert.equal(executed.status, "succeeded");
-  assert.ok(executed.steps.length >= 3);
+  assert.equal(executed.status, "queued");
+  assert.equal(executed.output, null);
 });

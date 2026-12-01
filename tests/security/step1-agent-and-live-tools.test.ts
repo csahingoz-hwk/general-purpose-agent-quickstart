@@ -313,7 +313,8 @@ test("Step 1: shared voice tool execution handles Open-Meteo weather, Connect Go
   assert.equal(draftOutcome.toolPart.state, "approval-requested");
   assert.ok(typeof draftOutcome.voiceResult.digest === "string");
 
-  // 4. Delegate task -> safe task succeeds & destructive/sending task pauses in awaiting_approval
+  // 4. Delegate task -> safe task is queued for the executor (never a canned
+  //    success) & destructive/sending task pauses in awaiting_approval
   const safeTask = await executeSharedVoiceToolCall({
     session: fakeSession,
     userId: fakeSession.user.id,
@@ -330,7 +331,7 @@ test("Step 1: shared voice tool execution handles Open-Meteo weather, Connect Go
     taskStore,
   });
   assert.equal(safeTask.toolPart.type, "tool-delegateTask");
-  assert.equal(safeTask.voiceResult.status, "succeeded");
+  assert.equal(safeTask.voiceResult.status, "queued");
 
   const riskyTask = await executeSharedVoiceToolCall({
     session: fakeSession,

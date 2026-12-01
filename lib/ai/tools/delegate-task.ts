@@ -2,14 +2,24 @@ import { tool } from "ai";
 import { z } from "zod";
 import { containsRestrictedWorkData } from "@/lib/connectors/google-workspace";
 import { reviewActionRisk } from "@/lib/safety/action-review";
+import { decideTaskApproval } from "@/lib/tasks/executor";
 import {
   type BackgroundTaskKind,
   type BackgroundTaskRecord,
   type BackgroundTaskStore,
   createInMemoryTaskStore,
   createPostgresTaskStore,
+  type DurableTaskStore,
+  type TaskOrigin,
   TaskStoreUnavailableError,
 } from "@/lib/tasks/runner";
+import {
+  resolveTaskRuntime,
+  runtimeAvailability,
+  runtimeUnavailableMessage,
+  taskLocale,
+} from "@/lib/tasks/runtime";
+import { getCopy, type UiLocale } from "@/lib/ui-copy";
 
 let fallbackMemoryTaskStore: BackgroundTaskStore | null = null;
 
@@ -35,68 +45,93 @@ export function isApprovalRequiredTaskPrompt(prompt: string): boolean {
 
 export type TaskExecutionTarget = "auto" | "cloud" | "mac";
 
+/**
+ * Hands a queued task to the durable executor (lib/tasks/executor.ts).
+ * It never runs the task in the request and never marks it done: the
+ * executor does that after real model/tool steps (A2.7).
+ */
 export type DelegatedTaskDispatcher = (opts: {
   userId: string;
   task: BackgroundTaskRecord;
-  target: TaskExecutionTarget;
   store: BackgroundTaskStore;
-}) => Promise<BackgroundTaskRecord>;
+}) => Promise<{
+  task: BackgroundTaskRecord;
+  mode: "cloud-tasks" | "inline" | "none";
+}>;
 
 let registeredDispatcher: DelegatedTaskDispatcher | null = null;
 
-/** Allows Step 2 (Cloud Computer) and Step 3 (Mac Bridge) to attach live executors. */
+/** Tests (and alternative hosts) can attach their own dispatcher. */
 export function registerDelegatedTaskDispatcher(
   dispatcher: DelegatedTaskDispatcher | null
 ) {
   registeredDispatcher = dispatcher;
 }
 
+async function resolveDispatcher(): Promise<DelegatedTaskDispatcher | null> {
+  if (registeredDispatcher) {
+    return registeredDispatcher;
+  }
+  try {
+    const mod = await import("@/lib/tasks/delegate-dispatcher");
+    return mod.productionDelegatedTaskDispatcher;
+  } catch {
+    // Outside the Next.js server (scripts, tests): leave it for the tick.
+    return null;
+  }
+}
+
+async function dispatchOrLeaveQueued(opts: {
+  userId: string;
+  task: BackgroundTaskRecord;
+  store: BackgroundTaskStore;
+}): Promise<{
+  task: BackgroundTaskRecord;
+  mode: "cloud-tasks" | "inline" | "none";
+}> {
+  const dispatcher = await resolveDispatcher();
+  if (!dispatcher) {
+    return { task: opts.task, mode: "none" };
+  }
+  try {
+    return await dispatcher(opts);
+  } catch {
+    // Still queued: the next tick dispatches it. Never pretend it ran.
+    return { task: opts.task, mode: "none" };
+  }
+}
+
+/**
+ * Owner approved a paused task: resume it from its checkpoint and dispatch.
+ * (Replaces the old path that marked it `succeeded` with a canned sentence.)
+ */
 export async function executeApprovedTask(opts: {
   userId: string;
   taskId: string;
   store?: BackgroundTaskStore;
+  decision?: "approved" | "denied";
+  locale?: UiLocale;
 }): Promise<BackgroundTaskRecord | null> {
-  const store = resolveTaskStore(opts.store);
-  const existing = await store.getTask({
-    userId: opts.userId,
-    id: opts.taskId,
-  });
-  if (!existing) {
+  const store = resolveTaskStore(opts.store) as DurableTaskStore;
+  if (typeof store.resumeAfterApproval !== "function") {
     return null;
   }
-  const resolvedTarget = inferTaskTarget(existing.prompt, "auto");
-  const running =
-    (await store.transitionTask({
-      userId: opts.userId,
-      id: existing.id,
-      status: "running",
-      stepMessage: `Approved by owner — executing on ${
-        resolvedTarget === "cloud"
-          ? "Cloud Computer (Linux VM)"
-          : resolvedTarget === "mac"
-            ? "Mac mini (Tailscale tmux bridge)"
-            : "Assistant task runner"
-      }`,
-    })) ?? existing;
-
-  if (registeredDispatcher) {
-    return await registeredDispatcher({
-      userId: opts.userId,
-      task: running,
-      target: resolvedTarget === "assistant" ? "auto" : resolvedTarget,
-      store,
-    });
+  const decided = await decideTaskApproval({
+    store,
+    userId: opts.userId,
+    taskId: opts.taskId,
+    decision: opts.decision ?? "approved",
+    locale: opts.locale,
+  });
+  if (!decided || decided.status !== "queued") {
+    return decided;
   }
-
-  return (
-    (await store.transitionTask({
-      userId: opts.userId,
-      id: running.id,
-      status: "succeeded",
-      stepMessage: "Approved execution finished",
-      output: `Approved and completed "${running.title}" (${resolvedTarget}).`,
-    })) ?? running
-  );
+  const dispatched = await dispatchOrLeaveQueued({
+    userId: opts.userId,
+    task: decided,
+    store,
+  });
+  return dispatched.task;
 }
 
 export function inferTaskTarget(
@@ -127,6 +162,9 @@ export function createDelegateTaskTool(opts: {
   userId: string;
   store?: BackgroundTaskStore;
   hasUntrustedContext?: boolean;
+  chatId?: string;
+  locale?: UiLocale;
+  origin?: TaskOrigin;
 }) {
   const { userId, hasUntrustedContext = false } = opts;
 
@@ -175,6 +213,13 @@ export function createDelegateTaskTool(opts: {
       }
 
       const resolvedTarget = inferTaskTarget(prompt, target);
+      const runtime = resolveTaskRuntime({
+        kind: kind as BackgroundTaskKind,
+        prompt: `${title}\n${prompt}`,
+        target,
+      });
+      const locale = taskLocale(prompt, opts.locale);
+      const copy = getCopy(locale);
       const needsApproval =
         hasUntrustedContext ||
         isApprovalRequiredTaskPrompt(`${title}\n${prompt}`);
@@ -189,7 +234,7 @@ export function createDelegateTaskTool(opts: {
           : review.riskLevel
         : "low";
 
-      let store = resolveTaskStore(opts.store);
+      const store = resolveTaskStore(opts.store);
       let created: BackgroundTaskRecord;
       try {
         created = await store.enqueueTask({
@@ -198,20 +243,43 @@ export function createDelegateTaskTool(opts: {
           title,
           prompt,
           riskLevel: effectiveRisk,
+          chatId: opts.chatId ?? null,
+          runtime,
+          origin: opts.origin ?? "chat",
         });
       } catch (err) {
         if (err instanceof TaskStoreUnavailableError) {
-          store = resolveTaskStore(createInMemoryTaskStore());
-          created = await store.enqueueTask({
-            userId,
-            kind: kind as BackgroundTaskKind,
-            title,
-            prompt,
-            riskLevel: effectiveRisk,
-          });
-        } else {
-          throw err;
+          return {
+            status: "failed" as const,
+            target: resolvedTarget,
+            message:
+              "The task store is not available, so the task was not created.",
+          };
         }
+        throw err;
+      }
+
+      // Honest "not yet" (A2.8): the runtime this task needs isn't built.
+      const availability = runtimeAvailability(runtime);
+      if (!availability.available) {
+        const reason = runtimeUnavailableMessage(availability.code, locale);
+        const failed =
+          (await store.transitionTask({
+            userId,
+            id: created.id,
+            status: "failed",
+            stepMessage: reason,
+            error: reason,
+          })) ?? created;
+        return {
+          status: "failed" as const,
+          target: resolvedTarget,
+          runtime,
+          digest: review.digest,
+          riskLevel: effectiveRisk,
+          task: failed,
+          message: reason,
+        };
       }
 
       if (needsApproval) {
@@ -234,56 +302,23 @@ export function createDelegateTaskTool(opts: {
         };
       }
 
-      const running =
-        (await store.transitionTask({
-          userId,
-          id: created.id,
-          status: "running",
-          stepMessage: `Dispatched to ${
-            resolvedTarget === "cloud"
-              ? "Cloud Computer (Linux VM)"
-              : resolvedTarget === "mac"
-                ? "Mac mini (Tailscale tmux bridge)"
-                : "Assistant task runner"
-          }`,
-        })) ?? created;
-
-      if (registeredDispatcher) {
-        const dispatched = await registeredDispatcher({
-          userId,
-          task: running,
-          target,
-          store,
-        });
-        return {
-          status: dispatched.status,
-          target: resolvedTarget,
-          digest: review.digest,
-          riskLevel: effectiveRisk,
-          task: dispatched,
-          message:
-            dispatched.output ??
-            `Task "${dispatched.title}" is ${dispatched.status}.`,
-        };
-      }
-
-      const completed =
-        (await store.transitionTask({
-          userId,
-          id: running.id,
-          status: "succeeded",
-          stepMessage: "Plan recorded and ready in Tasks hub",
-          output: `Queued "${title}" (${resolvedTarget}). Track, approve, or stop anytime from this card.`,
-        })) ?? running;
-
+      const dispatched = await dispatchOrLeaveQueued({
+        userId,
+        task: created,
+        store,
+      });
       return {
-        status: completed.status,
+        status: dispatched.task.status,
         target: resolvedTarget,
+        runtime,
+        dispatch: dispatched.mode,
         digest: review.digest,
         riskLevel: effectiveRisk,
-        task: completed,
+        task: dispatched.task,
         message:
-          completed.output ?? `Task "${completed.title}" added to your chat.`,
+          dispatched.mode === "none"
+            ? copy.taskQueuedForTick
+            : copy.taskQueuedBackground,
       };
     },
   });

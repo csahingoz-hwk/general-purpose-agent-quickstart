@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { fenceUntrustedContent } from "@/lib/safety/untrusted-content";
 import {
   type BackgroundTaskRecord,
@@ -57,9 +57,18 @@ export async function processSignedWebhookEvent(opts: {
   ownerUserId: string;
   rules?: RoutineTriggerRule[];
   taskStore?: BackgroundTaskStore;
+  /** Delivery id from the sender (e.g. `X-GitHub-Delivery`); else a body digest. */
+  externalEventId?: string | null;
+  /** Returns false when this event id was already processed (replay). */
+  claimEventOnce?: (opts: {
+    userId: string;
+    source: string;
+    externalEventId: string;
+  }) => Promise<boolean>;
 }): Promise<
   | { status: "unauthorized" }
   | { status: "ignored_no_matching_rule" }
+  | { status: "duplicate_event"; externalEventId: string }
   | { status: "enqueued"; tasks: BackgroundTaskRecord[] }
 > {
   const validSig = verifyWebhookHmacSignature({
@@ -95,6 +104,21 @@ export async function processSignedWebhookEvent(opts: {
     return { status: "ignored_no_matching_rule" };
   }
 
+  // Replay protection (A2.5): one run per external event id, ever.
+  const externalEventId =
+    opts.externalEventId?.trim().slice(0, 255) ||
+    `sha256:${createHash("sha256").update(opts.rawBody).digest("hex")}`;
+  if (opts.claimEventOnce) {
+    const fresh = await opts.claimEventOnce({
+      userId: opts.ownerUserId,
+      source: normalizedSource,
+      externalEventId,
+    });
+    if (!fresh) {
+      return { status: "duplicate_event", externalEventId };
+    }
+  }
+
   const store = opts.taskStore ?? createPostgresTaskStore();
   const enqueued: BackgroundTaskRecord[] = [];
 
@@ -105,6 +129,7 @@ export async function processSignedWebhookEvent(opts: {
       title: `[Webhook:${normalizedSource}] ${rule.title}`.slice(0, 180),
       prompt: `${rule.promptTemplate}\n\nEvent (${normalizedEvent}):\n${fenced.fencedText}`,
       riskLevel: fenced.suspicious ? "high" : "low",
+      origin: "webhook",
     });
     enqueued.push(task);
   }

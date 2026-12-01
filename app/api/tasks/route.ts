@@ -3,11 +3,12 @@ import { auth } from "@/app/(auth)/auth";
 import { isOwnerIdentity } from "@/lib/access-policy";
 import { executeApprovedTask } from "@/lib/ai/tools/delegate-task";
 import { commitApprovedMeetingReview } from "@/lib/meetings/meeting-copilot";
+import { dispatchTask } from "@/lib/tasks/executor-runtime";
 import {
   createPostgresTaskStore,
-  executeDryRunTask,
   TaskStoreUnavailableError,
 } from "@/lib/tasks/runner";
+import { resolveTaskRuntime } from "@/lib/tasks/runtime";
 
 const enqueueSchema = z.object({
   kind: z
@@ -29,7 +30,7 @@ const enqueueSchema = z.object({
 
 const patchSchema = z.object({
   id: z.string().uuid(),
-  action: z.enum(["cancel", "approve"]),
+  action: z.enum(["cancel", "approve", "deny"]),
 });
 
 export async function GET() {
@@ -74,13 +75,14 @@ export async function POST(request: Request) {
       title: body.title,
       prompt: body.prompt,
       riskLevel: body.riskLevel,
+      runtime: resolveTaskRuntime({ kind: body.kind, prompt: body.prompt }),
     });
-    const updated = await executeDryRunTask({
-      store,
-      userId: session.user.id,
-      taskId: created.id,
-    });
-    return Response.json({ task: updated ?? created }, { status: 201 });
+    // Queued for the durable executor; it is never marked done here.
+    const dispatched = await dispatchTask(created).catch(() => null);
+    return Response.json(
+      { task: created, dispatch: dispatched?.mode ?? "none" },
+      { status: 201 }
+    );
   } catch (error) {
     if (error instanceof TaskStoreUnavailableError) {
       return Response.json(
@@ -107,7 +109,7 @@ export async function PATCH(request: Request) {
 
   try {
     const store = createPostgresTaskStore();
-    if (body.action === "approve") {
+    if (body.action === "approve" || body.action === "deny") {
       const existing = await store.getTask({
         userId: session.user.id,
         id: body.id,
@@ -121,6 +123,13 @@ export async function PATCH(request: Request) {
           { status: 400 }
         );
       }
+      if (existing.kind === "meeting_copilot" && body.action === "deny") {
+        const cancelled = await store.cancelTask({
+          userId: session.user.id,
+          id: body.id,
+        });
+        return Response.json({ task: cancelled });
+      }
       if (existing.kind === "meeting_copilot") {
         const committed = await commitApprovedMeetingReview({
           userId: session.user.id,
@@ -133,6 +142,7 @@ export async function PATCH(request: Request) {
         userId: session.user.id,
         taskId: body.id,
         store,
+        decision: body.action === "deny" ? "denied" : "approved",
       });
       return Response.json({ task: resumed });
     }

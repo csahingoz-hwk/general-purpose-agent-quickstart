@@ -76,7 +76,7 @@ test("workload policy keeps heavy jobs off the 8 GB RAM Mac mini and blocks work
   assert.equal(highRisk.route, "pause_for_approval");
 });
 
-test("QueueWorkerEngine enqueues due routines, processes 1 task per tick, pauses high-risk, and flags ~40 MB RSS cap recycle", async () => {
+test("QueueWorkerEngine (backup ticker) enqueues due routines, never runs or fakes tasks, and flags ~40 MB RSS cap recycle", async () => {
   const now = new Date("2026-11-16T08:01:00.000Z");
   const adapter = createInMemoryWorkerAdapter({
     routines: [
@@ -87,24 +87,6 @@ test("QueueWorkerEngine enqueues due routines, processes 1 task per tick, pauses
         timezone: "Europe/London",
         prompt: "Morning FX pulse check",
         nextRunAt: new Date("2026-11-16T08:00:00.000Z"),
-      },
-    ],
-    tasks: [
-      {
-        id: "22222222-2222-4222-8222-222222222222",
-        userId: "owner-1",
-        kind: "draft_review",
-        title: "Outbound summary",
-        prompt: "Send update externally",
-        status: "queued",
-        riskLevel: "high",
-        scheduleId: null,
-        steps: [{ step: 1, message: "Queued", timestamp: now.toISOString() }],
-        output: null,
-        error: null,
-        createdAt: "2026-11-16T07:59:00.000Z",
-        startedAt: null,
-        finishedAt: null,
       },
     ],
   });
@@ -121,21 +103,27 @@ test("QueueWorkerEngine enqueues due routines, processes 1 task per tick, pauses
     }),
   });
 
-  // Tick 1: enqueues due routine + claims oldest queued high-risk task -> pauses in awaiting_approval
+  // Tick 1: enqueues the due routine; no task is claimed or completed here.
   const tick1 = await engine.runPollTick(now);
   assert.equal(tick1.enqueuedRoutines, 1);
-  assert.equal(tick1.processedTask?.status, "awaiting_approval");
+  assert.equal(tick1.processedTask, null);
   assert.equal(tick1.recycleNeeded, false);
 
-  // Tick 2: claims the routine task enqueued on Tick 1; simulate RSS crossing 40 MB -> triggers clean recycle
+  // Tick 2: same minute again -> idempotent, nothing new; RSS over cap -> recycle.
   simulatedRssMb = 43;
   const tick2 = await engine.runPollTick(new Date(now.getTime() + 15_000));
-  assert.equal(tick2.processedTask?.status, "succeeded");
+  assert.equal(tick2.enqueuedRoutines, 0);
+  assert.equal(tick2.processedTask, null);
   assert.equal(tick2.recycleNeeded, true);
 
+  const tasks = await adapter.getTasks();
+  assert.equal(tasks.length, 1);
+  assert.equal(tasks[0]?.status, "queued");
+  assert.equal(tasks[0]?.origin, "routine");
+  assert.equal(tasks[0]?.output, null);
   const routinesAfter = adapter.getRoutines();
   assert.ok(routinesAfter[0]?.nextRunAt.getTime() > now.getTime());
-  assert.match(routinesAfter[0]?.lastOutput ?? "", /Morning FX pulse check/);
+  assert.equal(routinesAfter[0]?.lastRunTaskId, tasks[0]?.id);
 
   // Verify direct memory budget helper as well
   const overHeap = evaluateMemoryBudget({

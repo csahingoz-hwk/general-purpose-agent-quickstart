@@ -1,4 +1,7 @@
 import { NextResponse } from "next/server";
+import { resolveEventRoutineStore } from "@/lib/routines/event-routines";
+import { dispatchTask } from "@/lib/tasks/executor-runtime";
+import { createPostgresTaskStore } from "@/lib/tasks/runner";
 import {
   isWebhooksEnabled,
   processSignedWebhookEvent,
@@ -37,6 +40,18 @@ export async function POST(
     request.headers.get("x-github-event") ??
     request.headers.get("x-webhook-event") ??
     "event";
+  const externalEventId =
+    request.headers.get("x-github-delivery") ??
+    request.headers.get("x-webhook-event-id") ??
+    request.headers.get("x-webhook-delivery") ??
+    null;
+
+  // The owner's own RoutineTrigger rows decide what runs (no catch-all rule).
+  const eventStore = resolveEventRoutineStore();
+  const rules = await eventStore
+    .listTriggers(ownerUserId)
+    .catch(() => [] as Awaited<ReturnType<typeof eventStore.listTriggers>>);
+  const taskStore = createPostgresTaskStore();
 
   const result = await processSignedWebhookEvent({
     source,
@@ -45,24 +60,23 @@ export async function POST(
     signatureHeader,
     secret: webhookSecret,
     ownerUserId,
-    rules: [
-      {
-        id: "default-owner-webhook-rule",
-        userId: ownerUserId,
-        source: source.toLowerCase(),
-        eventFilter: "*",
-        title: `Inbound ${source} ${eventType}`,
-        promptTemplate:
-          "Review fenced webhook event and summarize required actions.",
-        enabled: true,
-      },
-    ],
+    rules,
+    taskStore,
+    externalEventId,
+    claimEventOnce: (o) => eventStore.claimEventOnce(o),
   });
 
   if (result.status === "unauthorized") {
     return NextResponse.json(
       { error: "Invalid HMAC signature" },
       { status: 401 }
+    );
+  }
+
+  if (result.status === "enqueued") {
+    // Event routines fire now; they don't wait for the minute tick.
+    await Promise.all(
+      result.tasks.map((task) => dispatchTask(task).catch(() => null))
     );
   }
 

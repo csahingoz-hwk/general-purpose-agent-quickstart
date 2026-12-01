@@ -5,10 +5,7 @@ import {
   ROUTINE_PRESETS,
   validateRoutineInput,
 } from "../../lib/cron/routine-presets";
-import {
-  createInMemoryTaskStore,
-  executeDryRunTask,
-} from "../../lib/tasks/runner";
+import { createInMemoryTaskStore } from "../../lib/tasks/runner";
 
 test("all built-in routine presets validate cleanly, routines default on for owner, and invalid cron/timezones fail", () => {
   const prev = process.env.ROUTINES_ENABLED;
@@ -77,13 +74,16 @@ test("background task runner transitions, pauses high-risk runs, cancels active 
   });
   assert.equal(mediumTask.status, "queued");
 
-  const done = await executeDryRunTask({
-    store,
+  // Phase 2: no dry-run "success" exists any more; only the executor
+  // finishes tasks. Simulate a finished task through the store itself.
+  const done = await store.transitionTask({
     userId: "owner-1",
-    taskId: mediumTask.id,
+    id: mediumTask.id,
+    status: "succeeded",
+    stepMessage: "Finished",
+    output: "real output",
   });
   assert.equal(done?.status, "succeeded");
-  assert.ok((done?.steps.length ?? 0) >= 3);
 
   // Terminal tasks remain succeeded if cancelTask is called later
   const cancelAfterDone = await store.cancelTask({
@@ -100,10 +100,11 @@ test("background task runner transitions, pauses high-risk runs, cancels active 
     prompt: "Post close status externally",
     riskLevel: "high",
   });
-  const paused = await executeDryRunTask({
-    store,
+  const paused = await store.transitionTask({
     userId: "owner-1",
-    taskId: risky.id,
+    id: risky.id,
+    status: "awaiting_approval",
+    stepMessage: "Paused",
   });
   assert.equal(paused?.status, "awaiting_approval");
 

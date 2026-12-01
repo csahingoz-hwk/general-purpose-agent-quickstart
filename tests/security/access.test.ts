@@ -57,40 +57,54 @@ test("owner policy and protected requests fail closed, including old guest/nonow
   }
 });
 
-test("cron requires a configured matching secret in every environment and never executes", () => {
-  for (const env of ["development", "test", "production"]) {
-    Object.assign(process.env, { NODE_ENV: env });
-    Reflect.deleteProperty(process.env, "CRON_SECRET");
-    assert.equal(
-      cron(
-        new Request("http://localhost/api/cron/tick", {
-          headers: { authorization: "Bearer undefined" },
-        })
-      ).status,
-      401
-    );
-    process.env.CRON_SECRET = secret;
-    assert.equal(
-      cron(new Request("http://localhost/api/cron/tick")).status,
-      401
-    );
-    assert.equal(
-      cron(
-        new Request("http://localhost/api/cron/tick", {
-          headers: { authorization: "Bearer wrong" },
-        })
-      ).status,
-      401
-    );
-    process.env.ENABLE_SCHEDULE_EXECUTION = "true";
-    assert.equal(
-      cron(
-        new Request("http://localhost/api/cron/tick", {
-          headers: { authorization: `Bearer ${secret}` },
-        })
-      ).status,
-      503
-    );
+test("cron tick requires a configured matching secret in every environment and never runs without a database", async () => {
+  const prevPg = process.env.POSTGRES_URL;
+  Reflect.deleteProperty(process.env, "POSTGRES_URL");
+  try {
+    for (const env of ["development", "test", "production"]) {
+      Object.assign(process.env, { NODE_ENV: env });
+      Reflect.deleteProperty(process.env, "CRON_SECRET");
+      assert.equal(
+        (
+          await cron(
+            new Request("http://localhost/api/cron/tick", {
+              headers: { authorization: "Bearer undefined" },
+            })
+          )
+        ).status,
+        401
+      );
+      process.env.CRON_SECRET = secret;
+      assert.equal(
+        (await cron(new Request("http://localhost/api/cron/tick"))).status,
+        401
+      );
+      assert.equal(
+        (
+          await cron(
+            new Request("http://localhost/api/cron/tick", {
+              headers: { authorization: "Bearer wrong" },
+            })
+          )
+        ).status,
+        401
+      );
+      // Authorized, but no database: refuses (503) instead of pretending.
+      assert.equal(
+        (
+          await cron(
+            new Request("http://localhost/api/cron/tick", {
+              headers: { authorization: `Bearer ${secret}` },
+            })
+          )
+        ).status,
+        503
+      );
+    }
+  } finally {
+    if (prevPg !== undefined) {
+      process.env.POSTGRES_URL = prevPg;
+    }
   }
 });
 

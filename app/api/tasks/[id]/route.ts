@@ -9,7 +9,7 @@ import {
 } from "@/lib/tasks/runner";
 
 const patchBodySchema = z.object({
-  action: z.enum(["approve", "cancel"]),
+  action: z.enum(["approve", "deny", "cancel"]),
 });
 
 export async function GET(
@@ -64,7 +64,7 @@ export async function PATCH(
 
   try {
     const store = createPostgresTaskStore();
-    if (body.action === "approve") {
+    if (body.action === "approve" || body.action === "deny") {
       const existing = await store.getTask({ userId: session.user.id, id });
       if (!existing) {
         return Response.json({ error: "Not found" }, { status: 404 });
@@ -74,6 +74,13 @@ export async function PATCH(
           { error: "Task is not awaiting approval" },
           { status: 400 }
         );
+      }
+      if (existing.kind === "meeting_copilot" && body.action === "deny") {
+        const cancelled = await store.cancelTask({
+          userId: session.user.id,
+          id,
+        });
+        return Response.json({ task: cancelled });
       }
       if (existing.kind === "meeting_copilot") {
         const committed = await commitApprovedMeetingReview({
@@ -87,6 +94,7 @@ export async function PATCH(
         userId: session.user.id,
         taskId: id,
         store,
+        decision: body.action === "deny" ? "denied" : "approved",
       });
       return Response.json({ task: executed });
     }
