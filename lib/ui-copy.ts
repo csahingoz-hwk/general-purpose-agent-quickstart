@@ -514,6 +514,186 @@ const en = {
   tasksStatusSucceeded: "Done",
   tasksStatusFailed: "Failed",
   tasksStatusCancelled: "Cancelled",
+  // Phase 3 — model picker (D7, §5.6)
+  modelGroupCloud: "Runs in the cloud",
+  modelGroupMac: "Runs on your Mac mini",
+  modelPayer_google_credit: "Google Cloud credit",
+  modelPayer_claude_subscription:
+    "Your Claude subscription — needs Mac mini online",
+  modelPayer_chatgpt_plan: "Your ChatGPT plan — needs Mac mini online",
+  modelPayer_ultra_plan: "Your Google AI Ultra plan — needs Mac mini online",
+  modelPayer_copilot_subscription: "Your Copilot subscription",
+  modelReason_needs_mac: "Needs Mac mini",
+  modelReason_vertex_not_configured: "Google Cloud is not connected yet",
+  modelReason_fallback_only: "Used only if Google Cloud fails",
+  modelReason_copilot_not_configured: "Copilot backup is not set up",
+  modelConnect: "Connect",
+  modelHydrogenDescription: "Quick everyday answers",
+  modelAutoPickedDescription: "Hydrogen for everyday, Neon for hard questions",
+  modelFallbackFootnote:
+    "If Google Cloud fails before replying, Claude Haiku 5.5 answers instead (paid by your Copilot subscription) and the reply says so.",
+  modelTasksOnly: "Background tasks only",
+  modelEffortLabel: "Thinking",
+  modelEffortMenuLabel: "How hard it thinks",
+  modelEffortAuto: "Auto",
+  modelEffortAutoHint: "Auto picks the thinking level for each message.",
+  effort_low: "Low",
+  effort_medium: "Medium",
+  effort_high: "High",
+  effort_xhigh: "Extra high",
+  modelSaveFailed: "Couldn't save the model for this chat. Try again.",
+  modelUnavailableBadge: "{model} needs the Mac mini — answered by {used}",
+  modelCopilotFallbackBadge: "{model} · Copilot backup",
+  modelConnectCardTitle: "{model} isn't available right now",
+  modelConnectCardBody_needs_mac:
+    "{model} runs only through your own subscription on the Mac mini, and the Mac mini link isn't set up yet. Until then I answer with Gemini on Google Cloud.",
+  modelConnectCardBody_vertex_not_configured:
+    "Google Cloud isn't connected yet, so {model} can't answer.",
+  modelConnectCardBody_copilot_not_configured:
+    "The Copilot backup isn't set up, so {model} can't step in.",
+  modelConnectCardBody_fallback_only:
+    "{model} is only used automatically when Google Cloud fails.",
+  modelConnectCardAction: "Open Setup",
+  // Phase 3 — Setup hub
+  setupHubHeading: "Setup",
+  setupHubSubtitle:
+    "What is working, what is missing, and where to fix it. Nothing here stops the assistant on cost — Google Cloud only sends you alerts.",
+  setupSection_models: "Models",
+  setupSection_you_connect: "You connect",
+  setupSection_set_up_for_you: "Set up for you",
+  setupSection_devices: "Devices",
+  setupSection_usage: "Usage",
+  setupSectionHint_models: "Which AI models can answer, and who pays.",
+  setupSectionHint_you_connect:
+    "Accounts only you can link. One click each; you can disconnect any time.",
+  setupSectionHint_set_up_for_you:
+    "Services your developer adds once in the hosting settings. If one is missing, the note says which setting to add.",
+  setupSectionHint_devices: "Computers the assistant can work on.",
+  setupSectionHint_usage:
+    "What Google Cloud has charged this month, and how many words (tokens) each model used.",
+  setupStatus_ready: "Ready",
+  setupStatus_action_needed: "Action needed",
+  setupStatus_optional: "Optional",
+  setupStatus_later: "Coming later",
+  setupMissingSettings: "Missing setting: {vars}",
+  setupHowToConnect: "How to connect",
+  setupRow_model_cloud_label: "Gemini on Google Cloud",
+  setupRow_model_cloud_ready:
+    "Working. Chat, research, voice and images run on Gemini 4 Hydrogen and Neon, paid from your Google Cloud credit.",
+  setupRow_model_cloud_missing:
+    "The assistant can't reach Google Cloud yet, so chat won't answer. Ask your developer to add the Google Cloud connection settings.",
+  setupRow_model_copilot_label: "Backup model (Claude Haiku via Copilot)",
+  setupRow_model_copilot_ready:
+    "Working. Steps in only if Google Cloud fails, paid by your Copilot subscription.",
+  setupRow_model_copilot_missing:
+    "No backup yet: if Google Cloud fails, the chat shows an error instead of answering.",
+  setupRow_model_mac_claude_label: "Claude (your Claude subscription)",
+  setupRow_model_mac_claude_ready: "Available through the Mac mini.",
+  setupRow_model_mac_claude_missing:
+    "Needs the Mac mini link, which is planned. Until then Claude is shown greyed out in the picker.",
+  setupRow_model_mac_codex_label: "GPT (your ChatGPT plan)",
+  setupRow_model_mac_codex_ready: "Available through the Mac mini.",
+  setupRow_model_mac_codex_missing:
+    "Needs the Mac mini link, which is planned. Until then GPT is shown greyed out in the picker.",
+  setupRow_gmail_label: "Gmail",
+  setupRow_gmail_ready:
+    "Connected. Read and drafts only — nothing is sent without asking you.",
+  setupRow_gmail_missing:
+    "Not connected. Click Connect and sign in with Google.",
+  setupRow_calendar_label: "Google Calendar",
+  setupRow_calendar_ready: "Connected. The assistant can read your calendar.",
+  setupRow_calendar_missing:
+    "Not connected. Click Connect and sign in with Google.",
+  setupRow_drive_label: "Google Drive",
+  setupRow_drive_ready:
+    "Connected. The assistant can find and read your files.",
+  setupRow_drive_missing:
+    "Not connected. Click Connect and sign in with Google.",
+  setupRow_github_label: "GitHub",
+  setupRow_github_ready:
+    "Connected. Pull requests can be read and reviews drafted.",
+  setupRow_github_missing:
+    "Not connected. Click Connect and sign in with GitHub.",
+  setupRowGoogleServiceOff:
+    "Signed in, but {service} is switched off in Google Cloud. Turn it on once with the button.",
+  setupRowGoogleSignInMissing:
+    "Google sign-in isn't set up for this app yet, so Connect can't work. Ask your developer to add it.",
+  setupRow_database_label: "Database",
+  setupRow_database_ready: "Working. Chats, tasks and settings are saved.",
+  setupRow_database_missing: "No database, so nothing is saved between visits.",
+  setupRow_vault_label: "Locked vault for passwords and keys",
+  setupRow_vault_ready: "Working. Connected accounts are stored encrypted.",
+  setupRow_vault_missing:
+    "The vault has no lock key, so accounts can't be connected safely.",
+  setupRow_redis_label: "Fast memory (resume and rate limits)",
+  setupRow_redis_ready:
+    "Working. A reply can pick up again after the phone reconnects.",
+  setupRow_redis_missing:
+    "Not set up. Replies still work, but a dropped connection can't resume mid-reply.",
+  setupRow_redis_unreachable:
+    "Set up, but it isn't answering right now. Replies still work.",
+  setupRow_files_label: "File storage",
+  setupRow_files_ready:
+    "Working. Uploads, images and videos are stored privately.",
+  setupRow_files_missing:
+    "No file storage, so uploads and generated images can't be saved.",
+  setupRow_schedule_label: "Schedule (routines on time)",
+  setupRow_schedule_ready:
+    "Working. Routines start on time from the minute ticker.",
+  setupRow_schedule_missing:
+    "Routines can't start on their own yet. The scheduler's secret setting is missing.",
+  setupRow_firecrawl_label: "Web page reader (Firecrawl)",
+  setupRow_firecrawl_ready:
+    "Working. The assistant can read and map web pages.",
+  setupRow_firecrawl_missing:
+    "Not set up, so the assistant can't read full web pages (search still works).",
+  setupRow_telegram_label: "Telegram",
+  setupRow_telegram_ready:
+    "Working. You can chat and approve tasks from Telegram.",
+  setupRow_telegram_missing:
+    "Not set up, so Telegram messages don't reach the assistant.",
+  setupRow_voice_label: "Voice conversations",
+  setupRow_voice_ready: "Working. Hands-free voice runs on Gemini Live.",
+  setupRow_voice_missing:
+    "Voice is switched off or Google Cloud isn't connected.",
+  setupRow_cloud_computer_label: "Cloud computer",
+  setupRow_cloud_computer_ready:
+    "Working. A private Linux computer wakes up when the assistant needs a browser.",
+  setupRow_cloud_computer_missing:
+    "Not set up. Browser tasks and the Copilot backup can't run.",
+  setupRow_mac_mini_label: "Mac mini",
+  setupRow_mac_mini_ready:
+    "The old remote link is set up. Running Claude and GPT on it comes with the new Mac mini link (planned).",
+  setupRow_mac_mini_missing:
+    "Not linked yet. The new Mac mini link (planned) will let Claude and GPT run on your own subscriptions.",
+  setupRow_gcp_spend_label: "Google Cloud spend this month",
+  setupRow_gcp_spend_ready:
+    "{spent} used this month · {left} left in your Google Cloud budget",
+  setupRow_gcp_spend_ready_no_budget: "{spent} used this month",
+  setupRow_gcp_spend_missing:
+    "Not connected yet. Ask your developer to turn on the Google Cloud billing export and add its two settings. The exact figures are always on the Google Cloud billing page.",
+  setupRow_budget_alert_label: "Google Cloud budget alert (email only)",
+  setupRow_budget_alert_ready:
+    "Set. Google Cloud emails you when spending passes your limits. It never stops the assistant.",
+  setupRow_budget_alert_missing:
+    "Recommended: create a budget alert in Google Cloud so you get an email when spending rises. It sends an email only; it never stops anything.",
+  setupRow_budget_alert_unknown:
+    "Can't check yet (billing isn't connected). Recommended: create a budget alert in Google Cloud — it emails you, it never stops anything.",
+  setupOpenBilling: "Open Google Cloud billing",
+  setupCreateBudgetAlert: "Create budget alert",
+  setupOpenDevices: "Devices",
+  setupTokensHeading: "Words used this month (tokens)",
+  setupTokensColModel: "Model",
+  setupTokensColLane: "Runs on / paid by",
+  setupTokensColIn: "In",
+  setupTokensColOut: "Out",
+  setupTokensEmpty: "No model use recorded this month yet.",
+  lane_vertex: "Google Cloud credit",
+  lane_copilot: "Copilot subscription",
+  lane_mac_claude: "Mac mini · Claude subscription",
+  lane_mac_codex: "Mac mini · ChatGPT plan",
+  lane_mac_agy: "Mac mini · Google AI Ultra plan",
+  lane_media: "Google Cloud credit (images, video, voice)",
 } as const;
 
 type Widen<T> = T extends string
@@ -1030,6 +1210,190 @@ const tr: UiCopy = {
   tasksStatusSucceeded: "Bitti",
   tasksStatusFailed: "Başarısız",
   tasksStatusCancelled: "İptal edildi",
+  // Phase 3 — model seçici (D7, §5.6)
+  modelGroupCloud: "Bulutta çalışır",
+  modelGroupMac: "Mac mini'nizde çalışır",
+  modelPayer_google_credit: "Google Cloud kredisi",
+  modelPayer_claude_subscription: "Claude aboneliğiniz — Mac mini açık olmalı",
+  modelPayer_chatgpt_plan: "ChatGPT planınız — Mac mini açık olmalı",
+  modelPayer_ultra_plan: "Google AI Ultra planınız — Mac mini açık olmalı",
+  modelPayer_copilot_subscription: "Copilot aboneliğiniz",
+  modelReason_needs_mac: "Mac mini gerekli",
+  modelReason_vertex_not_configured: "Google Cloud henüz bağlı değil",
+  modelReason_fallback_only:
+    "Yalnızca Google Cloud başarısız olursa kullanılır",
+  modelReason_copilot_not_configured: "Copilot yedeği kurulu değil",
+  modelConnect: "Bağla",
+  modelHydrogenDescription: "Hızlı günlük yanıtlar",
+  modelAutoPickedDescription:
+    "Günlük işler için Hydrogen, zor sorular için Neon",
+  modelFallbackFootnote:
+    "Google Cloud yanıt vermeden önce başarısız olursa yerine Claude Haiku 5.5 yanıtlar (Copilot aboneliğinizden ödenir) ve yanıtta bu belirtilir.",
+  modelTasksOnly: "Yalnızca arka plan görevleri",
+  modelEffortLabel: "Düşünme",
+  modelEffortMenuLabel: "Ne kadar düşüneceği",
+  modelEffortAuto: "Otomatik",
+  modelEffortAutoHint:
+    "Otomatik, her mesaj için düşünme düzeyini kendisi seçer.",
+  effort_low: "Düşük",
+  effort_medium: "Orta",
+  effort_high: "Yüksek",
+  effort_xhigh: "Çok yüksek",
+  modelSaveFailed: "Bu sohbetin modeli kaydedilemedi. Tekrar deneyin.",
+  modelUnavailableBadge: "{model} için Mac mini gerekli — {used} yanıtladı",
+  modelCopilotFallbackBadge: "{model} · Copilot yedeği",
+  modelConnectCardTitle: "{model} şu an kullanılamıyor",
+  modelConnectCardBody_needs_mac:
+    "{model} yalnızca Mac mini'deki kendi aboneliğinizle çalışır ve Mac mini bağlantısı henüz kurulmadı. O zamana kadar Google Cloud'daki Gemini ile yanıtlıyorum.",
+  modelConnectCardBody_vertex_not_configured:
+    "Google Cloud henüz bağlı değil, bu yüzden {model} yanıt veremez.",
+  modelConnectCardBody_copilot_not_configured:
+    "Copilot yedeği kurulu değil, bu yüzden {model} devreye giremez.",
+  modelConnectCardBody_fallback_only:
+    "{model} yalnızca Google Cloud başarısız olduğunda otomatik kullanılır.",
+  modelConnectCardAction: "Kurulumu aç",
+  // Phase 3 — Kurulum merkezi
+  setupHubHeading: "Kurulum",
+  setupHubSubtitle:
+    "Neyin çalıştığı, neyin eksik olduğu ve nereden düzeltileceği. Buradaki hiçbir şey asistanı maliyet yüzünden durdurmaz — Google Cloud yalnızca uyarı gönderir.",
+  setupSection_models: "Modeller",
+  setupSection_you_connect: "Sizin bağladıklarınız",
+  setupSection_set_up_for_you: "Sizin için kurulanlar",
+  setupSection_devices: "Cihazlar",
+  setupSection_usage: "Kullanım",
+  setupSectionHint_models:
+    "Hangi yapay zekâ modellerinin yanıt verebildiği ve kimin ödediği.",
+  setupSectionHint_you_connect:
+    "Yalnızca sizin bağlayabileceğiniz hesaplar. Her biri tek tık; istediğiniz zaman bağlantıyı kesebilirsiniz.",
+  setupSectionHint_set_up_for_you:
+    "Geliştiricinizin barındırma ayarlarına bir kez eklediği hizmetler. Biri eksikse not, hangi ayarın ekleneceğini söyler.",
+  setupSectionHint_devices: "Asistanın üzerinde çalışabildiği bilgisayarlar.",
+  setupSectionHint_usage:
+    "Google Cloud'un bu ay ne kadar ücretlendirdiği ve her modelin kaç kelime (token) kullandığı.",
+  setupStatus_ready: "Hazır",
+  setupStatus_action_needed: "İşlem gerekli",
+  setupStatus_optional: "İsteğe bağlı",
+  setupStatus_later: "Daha sonra",
+  setupMissingSettings: "Eksik ayar: {vars}",
+  setupHowToConnect: "Nasıl bağlanır",
+  setupRow_model_cloud_label: "Google Cloud'da Gemini",
+  setupRow_model_cloud_ready:
+    "Çalışıyor. Sohbet, araştırma, ses ve görseller Gemini 4 Hydrogen ve Neon ile çalışır; Google Cloud kredinizden ödenir.",
+  setupRow_model_cloud_missing:
+    "Asistan henüz Google Cloud'a ulaşamıyor, bu yüzden sohbet yanıt vermez. Geliştiricinizden Google Cloud bağlantı ayarlarını eklemesini isteyin.",
+  setupRow_model_copilot_label: "Yedek model (Copilot ile Claude Haiku)",
+  setupRow_model_copilot_ready:
+    "Çalışıyor. Yalnızca Google Cloud başarısız olursa devreye girer; Copilot aboneliğinizden ödenir.",
+  setupRow_model_copilot_missing:
+    "Henüz yedek yok: Google Cloud başarısız olursa sohbet yanıt yerine hata gösterir.",
+  setupRow_model_mac_claude_label: "Claude (Claude aboneliğiniz)",
+  setupRow_model_mac_claude_ready: "Mac mini üzerinden kullanılabilir.",
+  setupRow_model_mac_claude_missing:
+    "Planlanan Mac mini bağlantısı gerekiyor. O zamana kadar Claude seçicide gri görünür.",
+  setupRow_model_mac_codex_label: "GPT (ChatGPT planınız)",
+  setupRow_model_mac_codex_ready: "Mac mini üzerinden kullanılabilir.",
+  setupRow_model_mac_codex_missing:
+    "Planlanan Mac mini bağlantısı gerekiyor. O zamana kadar GPT seçicide gri görünür.",
+  setupRow_gmail_label: "Gmail",
+  setupRow_gmail_ready:
+    "Bağlı. Yalnızca okuma ve taslak — size sormadan hiçbir şey gönderilmez.",
+  setupRow_gmail_missing:
+    "Bağlı değil. Bağla'ya tıklayıp Google ile giriş yapın.",
+  setupRow_calendar_label: "Google Takvim",
+  setupRow_calendar_ready: "Bağlı. Asistan takviminizi okuyabilir.",
+  setupRow_calendar_missing:
+    "Bağlı değil. Bağla'ya tıklayıp Google ile giriş yapın.",
+  setupRow_drive_label: "Google Drive",
+  setupRow_drive_ready: "Bağlı. Asistan dosyalarınızı bulup okuyabilir.",
+  setupRow_drive_missing:
+    "Bağlı değil. Bağla'ya tıklayıp Google ile giriş yapın.",
+  setupRow_github_label: "GitHub",
+  setupRow_github_ready:
+    "Bağlı. Çekme istekleri okunabilir ve inceleme taslakları hazırlanabilir.",
+  setupRow_github_missing:
+    "Bağlı değil. Bağla'ya tıklayıp GitHub ile giriş yapın.",
+  setupRowGoogleServiceOff:
+    "Giriş yapıldı, ancak {service} Google Cloud'da kapalı. Düğmeyle bir kez açın.",
+  setupRowGoogleSignInMissing:
+    "Bu uygulama için Google ile giriş henüz kurulmadı, bu yüzden Bağla çalışmaz. Geliştiricinizden eklemesini isteyin.",
+  setupRow_database_label: "Veritabanı",
+  setupRow_database_ready:
+    "Çalışıyor. Sohbetler, görevler ve ayarlar kaydediliyor.",
+  setupRow_database_missing:
+    "Veritabanı yok, bu yüzden ziyaretler arasında hiçbir şey kaydedilmez.",
+  setupRow_vault_label: "Şifreler ve anahtarlar için kilitli kasa",
+  setupRow_vault_ready:
+    "Çalışıyor. Bağlı hesaplar şifrelenmiş olarak saklanıyor.",
+  setupRow_vault_missing:
+    "Kasanın kilit anahtarı yok, bu yüzden hesaplar güvenle bağlanamaz.",
+  setupRow_redis_label: "Hızlı bellek (devam etme ve hız sınırları)",
+  setupRow_redis_ready:
+    "Çalışıyor. Telefon yeniden bağlandığında yanıt kaldığı yerden sürer.",
+  setupRow_redis_missing:
+    "Kurulu değil. Yanıtlar yine çalışır, ancak kopan bağlantı yanıtın ortasından devam edemez.",
+  setupRow_redis_unreachable:
+    "Kurulu, ancak şu an yanıt vermiyor. Yanıtlar yine çalışır.",
+  setupRow_files_label: "Dosya deposu",
+  setupRow_files_ready:
+    "Çalışıyor. Yüklemeler, görseller ve videolar gizli olarak saklanıyor.",
+  setupRow_files_missing:
+    "Dosya deposu yok, bu yüzden yüklemeler ve üretilen görseller kaydedilemez.",
+  setupRow_schedule_label: "Zamanlayıcı (rutinler zamanında)",
+  setupRow_schedule_ready:
+    "Çalışıyor. Rutinler dakikalık zamanlayıcıyla zamanında başlar.",
+  setupRow_schedule_missing:
+    "Rutinler henüz kendiliğinden başlayamıyor. Zamanlayıcının gizli ayarı eksik.",
+  setupRow_firecrawl_label: "Web sayfası okuyucu (Firecrawl)",
+  setupRow_firecrawl_ready:
+    "Çalışıyor. Asistan web sayfalarını okuyup haritalayabilir.",
+  setupRow_firecrawl_missing:
+    "Kurulu değil, bu yüzden asistan web sayfalarının tamamını okuyamaz (arama yine çalışır).",
+  setupRow_telegram_label: "Telegram",
+  setupRow_telegram_ready:
+    "Çalışıyor. Telegram'dan sohbet edebilir ve görevleri onaylayabilirsiniz.",
+  setupRow_telegram_missing:
+    "Kurulu değil, bu yüzden Telegram mesajları asistana ulaşmaz.",
+  setupRow_voice_label: "Sesli konuşmalar",
+  setupRow_voice_ready: "Çalışıyor. Eller serbest ses Gemini Live ile çalışır.",
+  setupRow_voice_missing: "Ses kapalı ya da Google Cloud bağlı değil.",
+  setupRow_cloud_computer_label: "Bulut bilgisayar",
+  setupRow_cloud_computer_ready:
+    "Çalışıyor. Asistanın tarayıcıya ihtiyacı olduğunda gizli bir Linux bilgisayar uyanır.",
+  setupRow_cloud_computer_missing:
+    "Kurulu değil. Tarayıcı görevleri ve Copilot yedeği çalışamaz.",
+  setupRow_mac_mini_label: "Mac mini",
+  setupRow_mac_mini_ready:
+    "Eski uzaktan bağlantı kurulu. Claude ve GPT'yi üzerinde çalıştırmak yeni Mac mini bağlantısıyla gelecek (planlandı).",
+  setupRow_mac_mini_missing:
+    "Henüz bağlı değil. Yeni Mac mini bağlantısı (planlandı) Claude ve GPT'nin kendi aboneliklerinizle çalışmasını sağlayacak.",
+  setupRow_gcp_spend_label: "Bu ayki Google Cloud harcaması",
+  setupRow_gcp_spend_ready:
+    "Bu ay {spent} kullanıldı · Google Cloud bütçenizde {left} kaldı",
+  setupRow_gcp_spend_ready_no_budget: "Bu ay {spent} kullanıldı",
+  setupRow_gcp_spend_missing:
+    "Henüz bağlı değil. Geliştiricinizden Google Cloud fatura dışa aktarımını açmasını ve iki ayarını eklemesini isteyin. Kesin rakamlar her zaman Google Cloud fatura sayfasındadır.",
+  setupRow_budget_alert_label: "Google Cloud bütçe uyarısı (yalnızca e-posta)",
+  setupRow_budget_alert_ready:
+    "Kurulu. Harcama sınırlarınızı geçince Google Cloud size e-posta gönderir. Asistanı asla durdurmaz.",
+  setupRow_budget_alert_missing:
+    "Önerilir: harcama artınca e-posta almak için Google Cloud'da bir bütçe uyarısı oluşturun. Yalnızca e-posta gönderir; hiçbir şeyi durdurmaz.",
+  setupRow_budget_alert_unknown:
+    "Henüz kontrol edilemiyor (fatura bağlı değil). Önerilir: Google Cloud'da bir bütçe uyarısı oluşturun — size e-posta gönderir, hiçbir şeyi durdurmaz.",
+  setupOpenBilling: "Google Cloud faturalandırmayı aç",
+  setupCreateBudgetAlert: "Bütçe uyarısı oluştur",
+  setupOpenDevices: "Cihazlar",
+  setupTokensHeading: "Bu ay kullanılan kelimeler (token)",
+  setupTokensColModel: "Model",
+  setupTokensColLane: "Nerede çalışır / kim öder",
+  setupTokensColIn: "Giriş",
+  setupTokensColOut: "Çıkış",
+  setupTokensEmpty: "Bu ay henüz model kullanımı kaydedilmedi.",
+  lane_vertex: "Google Cloud kredisi",
+  lane_copilot: "Copilot aboneliği",
+  lane_mac_claude: "Mac mini · Claude aboneliği",
+  lane_mac_codex: "Mac mini · ChatGPT planı",
+  lane_mac_agy: "Mac mini · Google AI Ultra planı",
+  lane_media: "Google Cloud kredisi (görsel, video, ses)",
 };
 
 export const uiCopy: { readonly en: UiCopy; readonly tr: UiCopy } = {
@@ -1100,7 +1464,9 @@ export function formatCloudBillingUnavailableReason(
   locale: UiLocale = DEFAULT_UI_LOCALE
 ): string {
   const projectLabel = gcp?.projectId || "GCP";
-  const acctLabel = gcp?.billingAccountId || "0140A2-72DEB2-62EDCD";
+  const acctLabel =
+    gcp?.billingAccountId ||
+    (locale === "tr" ? "faturalandırma hesabınız" : "your billing account");
   const detail = gcp?.missingDetail?.trim() || "Cloud Billing API";
   switch (gcp?.missingCode) {
     case "wif_not_configured":

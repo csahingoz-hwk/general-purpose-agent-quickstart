@@ -77,11 +77,34 @@ export function resolveTurnModelAndEffort(input: {
   userText: string;
   requestedTools: readonly string[];
   baseEffort?: "low" | "medium" | "high" | "xhigh" | string;
+  /**
+   * Phase 3 (A3.9): the owner picked this model (not Auto). An explicit
+   * choice is never overridden upward or downward — same model, and the
+   * picked effort (or the model's default) on every turn.
+   */
+  explicitChoice?: boolean;
 }): {
   modelId: string;
   reasoningEffort: ActiveReasoningEffort;
   escalated: boolean;
 } {
+  if (input.explicitChoice && input.selectedModelId !== "auto") {
+    const picked = input.baseEffort;
+    const effort: ActiveReasoningEffort =
+      picked === "xhigh" ||
+      picked === "high" ||
+      picked === "medium" ||
+      picked === "low"
+        ? picked
+        : input.selectedModelId === NEON
+          ? "high"
+          : "low";
+    return {
+      modelId: input.selectedModelId,
+      reasoningEffort: effort,
+      escalated: false,
+    };
+  }
   const effectiveSelectedId =
     input.selectedModelId === "auto" ? HYDROGEN : input.selectedModelId;
   const { escalate } = isResearchOrHardTurn(

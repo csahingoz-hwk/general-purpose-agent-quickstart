@@ -1,3 +1,5 @@
+import { getCatalogEntry } from "./catalog";
+
 export const DEFAULT_CHAT_MODEL = "gemini-4-hydrogen";
 export const ESCALATED_RESEARCH_MODEL = "gemini-4-neon";
 export const FALLBACK_CHAT_MODEL = "claude-haiku-5.5";
@@ -24,7 +26,7 @@ export type ChatModel = {
 
 // Standing owner rule: NO pay-per-use models (no paid AI Gateway credits,
 // no OpenAI/Anthropic API keys). Primary chat runs on Google AI Ultra credit
-// (`0140A2-72DEB2-62EDCD` via keyless Vertex WIF); automatic fallback on Vertex
+// via keyless Vertex WIF; automatic fallback on Vertex
 // failure/timeout runs ONLY on GitHub Copilot SDK (`claude-haiku-5.5`) via the
 // Cloud VM bridge.
 export const chatModels: ChatModel[] = [
@@ -86,7 +88,11 @@ const MODEL_DISPLAY_NAMES: Record<string, string> = {
 };
 
 export function getModelDisplayName(modelId: string): string {
-  return MODEL_DISPLAY_NAMES[modelId] ?? modelId;
+  return (
+    MODEL_DISPLAY_NAMES[modelId] ??
+    getCatalogEntry(modelId)?.label.en ??
+    modelId
+  );
 }
 
 export const allowedModelIds = new Set(chatModels.map((model) => model.id));

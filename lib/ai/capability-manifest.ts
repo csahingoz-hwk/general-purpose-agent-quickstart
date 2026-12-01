@@ -49,7 +49,9 @@ export type CapabilityId =
   | "routines"
   | "model_hydrogen"
   | "model_neon"
-  | "model_copilot_fallback";
+  | "model_copilot_fallback"
+  | "model_mac_claude"
+  | "model_mac_codex";
 
 export type CapabilityState =
   | "connected_and_healthy"
@@ -103,6 +105,8 @@ export type BuildCapabilityManifestInput = {
   vertexErrorReason?: string;
   copilotTokenReady: boolean;
   copilotErrorReason?: string;
+  /** Phase 5 Mac bridge for `claude` / `codex` jobs (false until it exists). */
+  macModelBridgeOnline?: boolean;
 };
 
 const GOOGLE_CONNECT_HREF =
@@ -613,9 +617,43 @@ export function buildCapabilityManifestFromStatus(
             setupHref: "/setup#setup-copilot_fallback",
             tools: [],
           },
+    ...macModelEntries(input.macModelBridgeOnline === true),
   ];
 
   return { entries };
+}
+
+/**
+ * Phase 3 (A3.3): Claude and GPT run only through the owner's own
+ * subscriptions on the Mac mini (D7) — never through an API key. Until the
+ * Mac bridge exists they are listed as not connected, so "can you use
+ * Claude?" gets a true "no" and a Connect link.
+ */
+function macModelEntries(online: boolean): CapabilityManifestEntry[] {
+  const reason =
+    "Runs only through the owner's own subscription on the Mac mini, and the Mac mini link is not set up yet (planned). There is no Claude or OpenAI API key in this app, by design.";
+  return [
+    {
+      id: "model_mac_claude",
+      label:
+        "Model: Claude Opus 5.5 / Sonnet 5.5 (owner's Claude subscription, Mac mini)",
+      category: "model",
+      state: online ? "connected_and_healthy" : "not_connected",
+      ...(online ? {} : { reason }),
+      setupHref: "/setup#setup-mac_mini",
+      tools: [],
+    },
+    {
+      id: "model_mac_codex",
+      label:
+        "Model: GPT-6.2 Sol / GPT-6.1 Terra (owner's ChatGPT plan, Mac mini)",
+      category: "model",
+      state: online ? "connected_and_healthy" : "not_connected",
+      ...(online ? {} : { reason }),
+      setupHref: "/setup#setup-mac_mini",
+      tools: [],
+    },
+  ];
 }
 
 /**
