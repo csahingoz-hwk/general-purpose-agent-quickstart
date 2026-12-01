@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { AUTO_MODEL_ID, isPickable } from "@/lib/ai/catalog";
 import { buildSoulPrompt } from "@/lib/ai/prompts";
 import { ensureParitySchema } from "@/lib/db/ensure-parity-schema";
 import { asJsonParam, readJsonArrayColumn } from "@/lib/db/json-column";
@@ -12,13 +13,29 @@ export type BotTeammate = {
   name: string;
   description: string;
   soul: string;
-  defaultModel: "gemini-4-hydrogen" | "gemini-4-neon";
+  /** Phase 3: any chat-pickable catalogue id ("auto" = Hydrogen → Neon). */
+  defaultModel: string;
   mascotVariant: MascotVariant;
   skillSlugs: string[];
   builtIn: boolean;
 };
 
 export const ACTIVE_BOT_STORAGE_KEY = "assistant-active-bot";
+
+/**
+ * Phase 3 (scope item 7): a bot's default model is any chat-pickable
+ * catalogue entry. Retired names (the old 'gpt-6-luna' column default) and
+ * unknown ids become Auto; the old GPT Terra "deep" default becomes Neon.
+ */
+export function sanitizeBotDefaultModel(value: unknown): string {
+  if (typeof value === "string" && isPickable(value, "chat")) {
+    return value;
+  }
+  if (value === "gpt-6.1-terra") {
+    return "gemini-4-neon";
+  }
+  return AUTO_MODEL_ID;
+}
 
 export const BUILT_IN_TEAMMATES: readonly BotTeammate[] = [
   {
@@ -28,7 +45,7 @@ export const BUILT_IN_TEAMMATES: readonly BotTeammate[] = [
     description:
       "Daily planning, crisp executive synthesis, schedule triage, and bilingual EN/TR follow-ups.",
     soul: "## Role: Chief of Staff\nPrioritize clarity, time-boxed action plans, and proactive risk callouts. Keep summaries structured and concise.",
-    defaultModel: "gemini-4-hydrogen",
+    defaultModel: AUTO_MODEL_ID,
     mascotVariant: "blue",
     skillSlugs: [],
     builtIn: true,
@@ -114,7 +131,7 @@ export interface BotRosterStore {
     name: string;
     description: string;
     soul: string;
-    defaultModel?: "gemini-4-hydrogen" | "gemini-4-neon";
+    defaultModel?: string;
     mascotVariant?: MascotVariant;
     skillSlugs?: string[];
   }) => Promise<BotTeammate>;
@@ -151,7 +168,7 @@ export function createInMemoryBotRosterStore(): BotRosterStore {
       name,
       description,
       soul,
-      defaultModel = "gemini-4-hydrogen",
+      defaultModel = AUTO_MODEL_ID,
       mascotVariant = "blue",
       skillSlugs = [],
     }) {
@@ -164,10 +181,7 @@ export function createInMemoryBotRosterStore(): BotRosterStore {
       const safeMascot: MascotVariant = isMascotVariant(mascotVariant)
         ? mascotVariant
         : "blue";
-      const safeModel =
-        defaultModel === "gemini-4-neon"
-          ? "gemini-4-neon"
-          : "gemini-4-hydrogen";
+      const safeModel = sanitizeBotDefaultModel(defaultModel);
 
       let userMap = customByUser.get(userId);
       if (!userMap) {
@@ -247,11 +261,7 @@ export function createPostgresBotRosterStore(): BotRosterStore {
             name: String(r.name),
             description: String(r.description ?? ""),
             soul: String(r.soul),
-            defaultModel:
-              r.defaultModel === "gemini-4-neon" ||
-              r.defaultModel === "gpt-6.1-terra"
-                ? "gemini-4-neon"
-                : "gemini-4-hydrogen",
+            defaultModel: sanitizeBotDefaultModel(r.defaultModel),
             mascotVariant: isMascotVariant(mv) ? mv : "blue",
             skillSlugs: readJsonArrayColumn(r.skillSlugs).map(String),
             builtIn: false,
@@ -277,7 +287,7 @@ export function createPostgresBotRosterStore(): BotRosterStore {
       name,
       description,
       soul,
-      defaultModel = "gemini-4-hydrogen",
+      defaultModel = AUTO_MODEL_ID,
       mascotVariant = "blue",
       skillSlugs = [],
     }) {
@@ -290,10 +300,7 @@ export function createPostgresBotRosterStore(): BotRosterStore {
       const safeMascot: MascotVariant = isMascotVariant(mascotVariant)
         ? mascotVariant
         : "blue";
-      const safeModel =
-        defaultModel === "gemini-4-neon"
-          ? "gemini-4-neon"
-          : "gemini-4-hydrogen";
+      const safeModel = sanitizeBotDefaultModel(defaultModel);
       const id = randomUUID();
       const cleanedSkills = skillSlugs
         .map((s) => s.trim())

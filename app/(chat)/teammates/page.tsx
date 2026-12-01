@@ -6,6 +6,9 @@ import useSWR from "swr";
 import { AgentMascot } from "@/components/chat/agent-mascot";
 import { SubpageHeader } from "@/components/chat/subpage-header";
 import { toast } from "@/components/chat/toast";
+import { useUiLocale } from "@/hooks/use-ui-locale";
+import { AUTO_MODEL_ID, pickerEntries } from "@/lib/ai/catalog";
+import { copyText } from "@/lib/ai/model-picker";
 import type { BotTeammate } from "@/lib/bots/roster";
 import {
   AGENT_MASCOTS,
@@ -18,13 +21,12 @@ const ACTIVE_BOT_STORAGE_KEY = "assistant-active-bot";
 
 export default function TeammatesPage() {
   const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+  const { locale, copy } = useUiLocale();
   const [activeSlug, setActiveSlug] = useState<string>("chief-of-staff");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [soul, setSoul] = useState("");
-  const [defaultModel, setDefaultModel] = useState<
-    "gemini-4-hydrogen" | "gemini-4-neon"
-  >("gemini-4-hydrogen");
+  const [defaultModel, setDefaultModel] = useState<string>(AUTO_MODEL_ID);
   const [mascotVariant, setMascotVariant] = useState<MascotVariant>("teal");
   const [saving, setSaving] = useState(false);
 
@@ -55,8 +57,9 @@ export default function TeammatesPage() {
       window.localStorage.setItem(MASCOT_STORAGE_KEY, bot.mascotVariant);
       document.documentElement.dataset.botTheme = bot.mascotVariant;
       const maxAge = 60 * 60 * 24 * 365;
-      // biome-ignore lint/suspicious/noDocumentCookie: sync active teammate default model cookie
-      document.cookie = `chat-model-manual-v2=${encodeURIComponent(bot.defaultModel)}; path=/; max-age=${maxAge}`;
+      // Phase 3: new chats start from the active bot's default model.
+      // biome-ignore lint/suspicious/noDocumentCookie: owner default for new chats
+      document.cookie = `chat-model-default-v3=${encodeURIComponent(`${bot.defaultModel}|`)}; path=/; max-age=${maxAge}; samesite=lax`;
       window.dispatchEvent(
         new CustomEvent("assistant-mascot-change", {
           detail: bot.mascotVariant,
@@ -234,19 +237,15 @@ export default function TeammatesPage() {
               <span className="text-muted-foreground text-xs">Model</span>
               <select
                 className="min-h-11 w-full rounded-xl border border-[color:var(--hairline)] bg-background px-3 text-[16px] text-foreground"
-                onChange={(e) =>
-                  setDefaultModel(
-                    e.target.value as "gemini-4-hydrogen" | "gemini-4-neon"
-                  )
-                }
+                onChange={(e) => setDefaultModel(e.target.value)}
                 value={defaultModel}
               >
-                <option value="gemini-4-hydrogen">
-                  Gemini 4 Hydrogen (Default · Ultra credit)
-                </option>
-                <option value="gemini-4-neon">
-                  Gemini 4 Neon (Research · Ultra credit)
-                </option>
+                {pickerEntries("chat").map((entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {entry.label[locale]} ·{" "}
+                    {copyText(copy, `modelPayer_${entry.payer}`)}
+                  </option>
+                ))}
               </select>
             </label>
             <label className="space-y-1.5 text-sm">

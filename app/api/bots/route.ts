@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/app/(auth)/auth";
+import { isPickable } from "@/lib/ai/catalog";
 import { createPostgresBotRosterStore } from "@/lib/bots/roster";
 import { isMascotVariant } from "@/lib/mascot";
 
@@ -9,9 +10,13 @@ const upsertBotSchema = z.object({
   name: z.string().trim().min(1).max(80),
   description: z.string().trim().max(240).default(""),
   soul: z.string().trim().min(4).max(4000),
+  // Phase 3: any chat-pickable catalogue entry (Auto, Hydrogen, Neon, and the
+  // Mac lanes, which answer with Auto until the Mac mini link exists).
   defaultModel: z
-    .enum(["gemini-4-hydrogen", "gemini-4-neon"])
-    .default("gemini-4-hydrogen"),
+    .string()
+    .max(64)
+    .refine((id) => isPickable(id, "chat"), "Unknown model")
+    .default("auto"),
   mascotVariant: z
     .string()
     .refine(isMascotVariant, "Invalid mascot variant")

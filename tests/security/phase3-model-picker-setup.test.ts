@@ -736,3 +736,123 @@ test("housekeeping: no billing-account or project identifiers in app source", ()
   );
   assert.deepEqual(hits, []);
 });
+
+// ---------------------------------------------------------------------------
+// Per-task choice — A3.2
+// ---------------------------------------------------------------------------
+
+test("per-task choice (A3.2): 'on Neon, high' is stored on the task and used by the executor; routines carry their own model", async () => {
+  const { createInMemoryTaskStore } = await import("../../lib/tasks/runner");
+  const { createDelegateTaskTool, registerDelegatedTaskDispatcher } =
+    await import("../../lib/ai/tools/delegate-task");
+  const { claimDueRoutinesInMemory } = await import("../../lib/cron/claim");
+  const { resolveTaskRuntime, resolveTaskRuntimeModel } = await import(
+    "../../lib/tasks/runtime"
+  );
+  const { generateTextModelStep } = await import("../../lib/tasks/executor");
+
+  const store = createInMemoryTaskStore();
+  registerDelegatedTaskDispatcher(async ({ task }) => {
+    await Promise.resolve();
+    return { task, mode: "inline" };
+  });
+  try {
+    const delegate = createDelegateTaskTool({ userId: "owner", store }) as any;
+    const out = await delegate.execute(
+      {
+        title: "ISA research",
+        prompt: "Research UK ISA allowance changes for 2027.",
+        model: "gemini-4-neon",
+        effort: "high",
+      },
+      { toolCallId: "t1", messages: [] }
+    );
+    assert.equal(out.status, "queued");
+    const saved = await store.getTaskById(out.task.id);
+    assert.equal(saved?.modelId, "gemini-4-neon");
+    assert.equal(saved?.effort, "high");
+    assert.equal(saved?.runtime, "cloud");
+
+    // Nothing named → inherits the chat's choice.
+    const inherit = createDelegateTaskTool({
+      userId: "owner",
+      store,
+      defaultModelId: "gemini-4-hydrogen",
+      defaultEffort: "medium",
+    }) as any;
+    const out2 = await inherit.execute(
+      { title: "Brief", prompt: "Summarise today's FTSE moves." },
+      { toolCallId: "t2", messages: [] }
+    );
+    const saved2 = await store.getTaskById(out2.task.id);
+    assert.equal(saved2?.modelId, "gemini-4-hydrogen");
+    assert.equal(saved2?.effort, "medium");
+  } finally {
+    registerDelegatedTaskDispatcher(null);
+  }
+
+  // A Claude task goes to the Mac runtime (fails honestly until Phase 5).
+  assert.equal(
+    resolveTaskRuntime({
+      kind: "executor",
+      prompt: "Write the page",
+      modelId: "claude-opus-5.5",
+    }),
+    "mac"
+  );
+  assert.equal(resolveTaskRuntimeModel("auto"), "gemini-4-hydrogen");
+  assert.equal(resolveTaskRuntimeModel(null), "gemini-4-hydrogen");
+  assert.equal(resolveTaskRuntimeModel("gemini-4-neon"), "gemini-4-neon");
+
+  // Routine: its next run uses the routine's model and effort.
+  const now = new Date("2026-12-01T09:00:00Z");
+  const claimed = await claimDueRoutinesInMemory({
+    routines: [
+      {
+        id: "r1",
+        userId: "owner",
+        cronExpression: "0 9 * * *",
+        timezone: "UTC",
+        prompt: "Morning brief",
+        enabled: true,
+        nextRunAt: new Date("2026-12-01T08:59:00Z"),
+        lastOutput: null,
+        lastError: null,
+        modelId: "gemini-4-neon",
+        effort: "xhigh",
+      },
+    ],
+    store,
+    now,
+    maxBatch: 5,
+  });
+  const routineTask = await store.getTaskById(claimed[0].taskId);
+  assert.equal(routineTask?.modelId, "gemini-4-neon");
+  assert.equal(routineTask?.effort, "xhigh");
+  const claimSrc = read("lib/cron/claim.ts");
+  assert.match(claimSrc, /c\."modelId", c\."effort"/);
+
+  // The executor passes the task's effort to the model call.
+  const seen: unknown[] = [];
+  const step = generateTextModelStep(
+    () => {
+      throw new Error("stop");
+    },
+    (task) => task.effort
+  );
+  await step({
+    task: { ...(routineTask as any) },
+    system: "",
+    messages: [],
+    tools: {},
+  } as never).catch((e: Error) => seen.push(e.message));
+  assert.deepEqual(seen, ["stop"]);
+  const execSrc = read("lib/tasks/executor.ts");
+  assert.match(
+    execSrc,
+    /providerOptions: \{ openai: \{ reasoningEffort: effort \} \}/
+  );
+  const runtimeSrc = read("lib/tasks/executor-runtime.ts");
+  assert.match(runtimeSrc, /resolveTaskRuntimeModel\(task\.modelId\)/);
+  assert.match(runtimeSrc, /\(task\) => task\.effort/);
+});
