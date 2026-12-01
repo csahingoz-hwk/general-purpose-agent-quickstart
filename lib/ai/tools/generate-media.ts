@@ -3,10 +3,7 @@ import { z } from "zod";
 import { streamGeneratedImageToArtifact } from "@/artifacts/image/server";
 import type { UsageLedger } from "@/lib/ai/routing/ledger";
 import type { PrivateFileStore } from "@/lib/files/store";
-import {
-  generateImageWithImagen,
-  generateVideoWithVeo,
-} from "@/lib/media/media-studio";
+import { generateImage, generateVideo } from "@/lib/media/media-studio";
 import type { BackgroundTaskStore } from "@/lib/tasks/runner";
 import type { ChatMessage } from "@/lib/types";
 import type { SecretVaultStore } from "@/lib/vault/secret-vault";
@@ -27,7 +24,6 @@ export type MediaPreviewPayload =
       title: string;
       prompt: string;
       taskId: string;
-      operationName: string;
       model: string;
       reservedUsd: number;
     }
@@ -53,32 +49,39 @@ export function createMediaTools(opts: {
   taskStore?: BackgroundTaskStore;
   signingSecret?: string;
   fetchImpl?: typeof fetch;
+  /** Runs the video job after the response (Next.js `after`). */
+  background?: (work: () => Promise<void>) => void;
 }) {
   const generateImageAsset = tool({
     description:
-      "Generate a PNG image using Google Imagen (reserves spend in ModelUsage and opens the image artifact viewer).",
+      "Generate an image with the Gemini image models (Nano Banana 2.1 by default; quality 'studio' for 4K / layouts / text-heavy posters, 'fast' for quick drafts). Opens the image artifact viewer.",
     inputSchema: z.object({
       title: z
         .string()
         .min(2)
         .max(100)
         .describe("Short title for the generated image artifact"),
-      prompt: z
-        .string()
-        .min(3)
-        .max(1600)
-        .describe("Detailed visual prompt for Imagen"),
+      prompt: z.string().min(3).max(1600).describe("Detailed visual prompt"),
       aspectRatio: z.enum(["1:1", "16:9", "9:16", "4:3"]).optional(),
+      quality: z
+        .enum(["default", "studio", "fast"])
+        .optional()
+        .describe(
+          "studio = Gemini 3 Pro Image (4K, layouts); fast = 3.1 Flash Lite Image; default = Nano Banana 2.1"
+        ),
     }),
     execute: async ({
       title,
       prompt,
       aspectRatio,
+      quality,
     }): Promise<MediaPreviewPayload> => {
-      const res = await generateImageWithImagen({
+      const res = await generateImage({
         userId: opts.userId,
         prompt,
         aspectRatio,
+        quality,
+        imageSize: quality === "studio" ? "4K" : undefined,
         ledger: opts.ledger,
         vaultStore: opts.vaultStore,
         fileStore: opts.fileStore,
@@ -118,7 +121,7 @@ export function createMediaTools(opts: {
 
   const generateVideoClip = tool({
     description:
-      "Queue a short 5-second video clip using Google Veo (requires owner approval and reserves spend in ModelUsage).",
+      "Queue a short (about 4-second) video clip with Gemini Omni (Veo 3.1 Fast as fallback). Requires owner approval; the clip arrives as a task result.",
     inputSchema: z.object({
       title: z
         .string()
@@ -129,7 +132,7 @@ export function createMediaTools(opts: {
         .string()
         .min(3)
         .max(1600)
-        .describe("Scene and motion description for Veo"),
+        .describe("Scene and motion description"),
       aspectRatio: z.enum(["16:9", "9:16"]).optional(),
     }),
     needsApproval: true,
@@ -138,14 +141,17 @@ export function createMediaTools(opts: {
       prompt,
       aspectRatio,
     }): Promise<MediaPreviewPayload> => {
-      const res = await generateVideoWithVeo({
+      const res = await generateVideo({
         userId: opts.userId,
         prompt,
         aspectRatio,
         ledger: opts.ledger,
         vaultStore: opts.vaultStore,
         taskStore: opts.taskStore,
+        fileStore: opts.fileStore,
+        signingSecret: opts.signingSecret,
         fetchImpl: opts.fetchImpl,
+        background: opts.background,
       });
 
       if (res.status !== "queued") {
@@ -163,7 +169,6 @@ export function createMediaTools(opts: {
         title,
         prompt: res.prompt,
         taskId: res.task.id,
-        operationName: res.operationName,
         model: res.model,
         reservedUsd: res.reservedUsd,
       };

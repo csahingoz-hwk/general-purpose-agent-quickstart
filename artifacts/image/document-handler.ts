@@ -1,6 +1,6 @@
 import type { UIMessageStreamWriter } from "ai";
 import { createDocumentHandler } from "@/lib/artifacts/server";
-import { generateImageWithImagen } from "@/lib/media/media-studio";
+import { generateImage } from "@/lib/media/media-studio";
 import type { ChatMessage } from "@/lib/types";
 
 async function generateImageContent(opts: {
@@ -11,7 +11,7 @@ async function generateImageContent(opts: {
   if (!opts.userId) {
     throw new Error("image_requires_signed_in_user");
   }
-  const res = await generateImageWithImagen({
+  const res = await generateImage({
     userId: opts.userId,
     prompt: opts.prompt.slice(0, 1600),
   });

@@ -14,7 +14,7 @@ import {
 
 const MASTER_KEY = "0123456789abcdef0123456789abcdef-voice-vault-key";
 
-test("voice service enforces 10MB audio limit, blocks 3.x model slugs, uses gemini-4-hydrogen floor, and guards work data", async () => {
+test("voice service enforces 10MB audio limit, blocks 3.x model slugs, uses the gemini-3.5-transcribe STT model, and guards work data", async () => {
   // Audio validation
   assert.equal(
     validateAudioUpload({
@@ -39,7 +39,7 @@ test("voice service enforces 10MB audio limit, blocks 3.x model slugs, uses gemi
   );
 
   // Model floor guard: 3.x text/Flash models stay blocked; only Gemini Live voice models pass
-  assert.equal(VOICE_STT_GEMINI_MODEL, "gemini-4-hydrogen");
+  assert.equal(VOICE_STT_GEMINI_MODEL, "gemini-3.5-transcribe");
   const prevModel = process.env.GEMINI_LIVE_MODEL;
   try {
     process.env.GEMINI_LIVE_MODEL = "gemini-3.8-flash";
@@ -103,10 +103,10 @@ test("voice service enforces 10MB audio limit, blocks 3.x model slugs, uses gemi
         );
       }) as typeof fetch,
     });
-    assert.match(requestedUrl, /models\/gemini-4-hydrogen:generateContent/);
+    assert.match(requestedUrl, /models\/gemini-3.5-transcribe:generateContent/);
     assert.equal(okRes.status, "ok");
     if (okRes.status === "ok") {
-      assert.equal(okRes.model, "gemini-4-hydrogen");
+      assert.equal(okRes.model, "gemini-3.5-transcribe");
       assert.ok(okRes.estimatedInputTokens > 0);
     }
 

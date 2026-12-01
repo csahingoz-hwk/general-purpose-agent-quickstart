@@ -1,4 +1,5 @@
 import "server-only";
+import { isForbiddenChatModel } from "@/lib/ai/google-models";
 import { ChatbotError } from "../errors";
 import { createCopilotHaikuVmAdapter } from "./copilot-vm-model";
 import { createGroqModel } from "./groq-model";
@@ -19,6 +20,10 @@ import { inferenceSession } from "./routing/session";
 import { createVertexGeminiAdapter } from "./vertex-model";
 
 export function getLanguageModel(modelId: string) {
+  // Owner rule: gemini-3.8-flash is never a text/chat model (voice lanes only).
+  if (isForbiddenChatModel(modelId)) {
+    throw new ChatbotError("offline:model_setup");
+  }
   if (isSyntheticSdk7FixtureMode()) {
     if (isOpenAIPremiumModel(modelId)) {
       const session = inferenceSession.getStore();

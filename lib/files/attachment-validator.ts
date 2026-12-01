@@ -21,6 +21,7 @@ export const EXPORTED_PRIVATE_FILE_TYPES = [
   "application/xml",
   "application/zip",
   "application/gzip",
+  "video/mp4",
   "application/octet-stream",
 ] as const;
 

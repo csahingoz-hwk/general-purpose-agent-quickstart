@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { STT_MODEL } from "@/lib/ai/google-models";
 import { vertexEnabled } from "@/lib/ai/routing/catalog";
 import {
   getVertexProjectId,
@@ -25,9 +26,9 @@ export const ALLOWED_AUDIO_MIME_TYPES = [
 
 export type AllowedAudioMimeType = (typeof ALLOWED_AUDIO_MIME_TYPES)[number];
 
-// Owner model floor rule for chat/STT: never a 3.x text model. The single
-// exception (owner-approved) is the Gemini Live speech-to-speech lane below.
-export const VOICE_STT_GEMINI_MODEL = "gemini-4-hydrogen";
+// STT uses the dedicated transcription model (owner's GA list,
+// lib/ai/google-models.ts). gemini-3.8-flash is never used for text here.
+export const VOICE_STT_GEMINI_MODEL = STT_MODEL;
 export const VOICE_STT_OPENAI_MODEL = "gpt-4o-mini-transcribe";
 export const DEFAULT_GEMINI_LIVE_MODEL = DEFAULT_LIVE_MODEL;
 
@@ -179,7 +180,7 @@ export async function transcribeVoiceMemo(opts: {
     }
   }
 
-  // Primary zero-key production route: Google Cloud Vertex AI `gemini-4-hydrogen`
+  // Primary zero-key production route: Google Cloud Vertex AI transcription model
   // via WIF (`0140A2-72DEB2-62EDCD` Google AI Ultra credit — zero pay-per-use APIs).
   if (canUseVertex) {
     const projectId = getVertexProjectId();
@@ -219,7 +220,6 @@ export async function transcribeVoiceMemo(opts: {
         ],
         generationConfig: {
           maxOutputTokens: 2048,
-          thinkingConfig: { thinkingLevel: "LOW" },
         },
       }),
       cache: "no-store",
@@ -263,7 +263,7 @@ export async function transcribeVoiceMemo(opts: {
     };
   }
 
-  // Prefer OpenAI STT if configured when owner wants non-Google processing; otherwise gemini-4-hydrogen
+  // Prefer OpenAI STT if configured when owner wants non-Google processing; otherwise the Gemini transcription model
   if (geminiKey?.trim()) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${VOICE_STT_GEMINI_MODEL}:generateContent`;
     const audioBase64 = Buffer.from(opts.bytes).toString("base64");

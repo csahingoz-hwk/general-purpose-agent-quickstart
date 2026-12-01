@@ -19,10 +19,10 @@ import {
 } from "@/lib/files/signed-url";
 import { createInMemoryPrivateFileStore } from "@/lib/files/store";
 import {
-  generateImageWithImagen,
-  generateVideoWithVeo,
+  generateImage,
+  generateVideo,
   IMAGE_RESERVE_USD,
-  resolveImagenModelName,
+  resolveImageModelName,
   VIDEO_RESERVE_USD,
 } from "@/lib/media/media-studio";
 import {
@@ -78,7 +78,7 @@ function createMockLedger(opts?: {
   return { ledger, reservations, settlements, getSpent: () => spent };
 }
 
-test("Imagen reserves ModelUsage spend BEFORE API call, stores encrypted PNG in PrivateFileStore, and streams to artifacts/image", async () => {
+test("Gemini image generation reserves ModelUsage spend BEFORE API call, stores encrypted PNG in PrivateFileStore, and streams to artifacts/image", async () => {
   const vaultStore = createInMemoryVaultStore(TEST_MASTER_KEY);
   await vaultStore.upsertSecret({
     userId: "owner-1",
@@ -97,7 +97,20 @@ test("Imagen reserves ModelUsage spend BEFORE API call, stores encrypted PNG in 
     return Promise.resolve(
       new Response(
         JSON.stringify({
-          predictions: [{ bytesBase64Encoded: SAMPLE_PNG_BASE64 }],
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: "image/png",
+                      data: SAMPLE_PNG_BASE64,
+                    },
+                  },
+                ],
+              },
+            },
+          ],
         }),
         { status: 200, headers: { "content-type": "application/json" } }
       )
@@ -136,7 +149,7 @@ test("Imagen reserves ModelUsage spend BEFORE API call, stores encrypted PNG in 
   if (out.status === "ok" && out.kind === "image") {
     assert.equal(out.reservedUsd, IMAGE_RESERVE_USD);
     assert.deepEqual(events, ["fetch_after_reservations:1"]);
-    assert.equal(mock.settlements[0]?.outcome, "media_imagen_ok");
+    assert.equal(mock.settlements[0]?.outcome, "media_image_ok");
     // Unreported token usage keeps settledEstimate === null so full reservedUsd counts!
     assert.equal(mock.settlements[0]?.estimatedUsd, null);
 
@@ -176,7 +189,20 @@ test("Media generation is never blocked by an internal spend cap even across rep
     return Promise.resolve(
       new Response(
         JSON.stringify({
-          predictions: [{ bytesBase64Encoded: SAMPLE_PNG_BASE64 }],
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: "image/png",
+                      data: SAMPLE_PNG_BASE64,
+                    },
+                  },
+                ],
+              },
+            },
+          ],
           name: `operations/veo-${fetchCalls}`,
         }),
         { status: 200, headers: { "content-type": "application/json" } }
@@ -185,7 +211,7 @@ test("Media generation is never blocked by an internal spend cap even across rep
   };
 
   for (let i = 0; i < 12; i++) {
-    const imgRes = await generateImageWithImagen({
+    const imgRes = await generateImage({
       userId: "owner-1",
       prompt: `Watercolor lighthouse #${i}`,
       ledger: prodLedger,
@@ -197,23 +223,25 @@ test("Media generation is never blocked by an internal spend cap even across rep
     assert.equal(imgRes.status, "ok");
   }
 
-  const vidRes = await generateVideoWithVeo({
+  const vidRes = await generateVideo({
     userId: "owner-1",
     prompt: "Waves rolling onto pebbles",
     ledger: prodLedger,
     vaultStore,
     taskStore: createInMemoryTaskStore(),
     fetchImpl,
+    background: () => undefined,
   });
   assert.equal(vidRes.status, "queued");
-  assert.equal(fetchCalls, 13);
+  // The video job starts in the background runner (not invoked here).
+  assert.equal(fetchCalls, 12);
 });
 
 test("Media Studio blocks restricted employer prompts and disallows 3.x Gemini model configs", async () => {
   const mock = createMockLedger();
   let fetchCalls = 0;
 
-  const blocked = await generateImageWithImagen({
+  const blocked = await generateImage({
     userId: "owner-1",
     prompt: "Create a Korn Ferry SA90 EOSB accrual summary poster",
     ledger: mock.ledger,
@@ -228,9 +256,18 @@ test("Media Studio blocks restricted employer prompts and disallows 3.x Gemini m
   assert.equal(fetchCalls, 0);
 
   const prevModel = process.env.GEMINI_IMAGEN_MODEL;
-  process.env.GEMINI_IMAGEN_MODEL = "gemini-3.8-flash-image";
   try {
-    assert.throws(() => resolveImagenModelName(), /3\.x Gemini models/);
+    for (const bad of [
+      "gemini-3.8-flash",
+      "imagen-4.0-generate-001",
+      "gemini-3.8-flash-image",
+    ]) {
+      process.env.GEMINI_IMAGEN_MODEL = bad;
+      assert.throws(
+        () => resolveImageModelName(),
+        /not an allowed image model/
+      );
+    }
   } finally {
     if (prevModel === undefined) {
       Reflect.deleteProperty(process.env, "GEMINI_IMAGEN_MODEL");
@@ -240,7 +277,7 @@ test("Media Studio blocks restricted employer prompts and disallows 3.x Gemini m
   }
 });
 
-test("Veo video tool requires approval, reserves $0.35 in ModelUsage, and gates behind MEDIA_STUDIO_ENABLED", async () => {
+test("Video tool (Omni → Veo 3.1 Fast) requires approval, reserves $0.35 in ModelUsage, and gates behind MEDIA_STUDIO_ENABLED", async () => {
   const vaultStore = createInMemoryVaultStore(TEST_MASTER_KEY);
   await vaultStore.upsertSecret({
     userId: "owner-1",
@@ -256,6 +293,7 @@ test("Veo video tool requires approval, reserves $0.35 in ModelUsage, and gates 
     ledger: mock.ledger,
     vaultStore,
     taskStore,
+    background: () => undefined,
     fetchImpl: () =>
       Promise.resolve(
         new Response(JSON.stringify({ name: "operations/veo-live-99" }), {
@@ -280,7 +318,6 @@ test("Veo video tool requires approval, reserves $0.35 in ModelUsage, and gates 
   assert.equal(res.status, "queued");
   if (res.status === "queued" && res.kind === "video") {
     assert.equal(res.reservedUsd, VIDEO_RESERVE_USD);
-    assert.equal(res.operationName, "operations/veo-live-99");
     const task = await taskStore.getTask({
       userId: "owner-1",
       id: res.taskId,

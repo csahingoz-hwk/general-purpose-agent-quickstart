@@ -1101,6 +1101,7 @@ export async function POST(request: Request) {
                           ledger: execution.ledger,
                           dataStream,
                           hasUntrustedContext: hasUntrusted,
+                          background: (work) => after(work),
                         })
                       : {}),
                   };

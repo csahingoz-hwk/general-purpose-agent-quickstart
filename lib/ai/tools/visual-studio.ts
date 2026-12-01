@@ -26,7 +26,7 @@ import {
   getDefaultPrivateFileStore,
   type PrivateFileStore,
 } from "@/lib/files/store";
-import { generateImageWithImagen } from "@/lib/media/media-studio";
+import { generateImage } from "@/lib/media/media-studio";
 
 function escapeHtml(raw: string): string {
   return raw
@@ -769,7 +769,7 @@ export function createVisualStudioTools(opts: {
       let heroBase64Png: string | null = null;
       // Optional AI image STRICTLY via Vertex on Ultra credit (never pay-per-use API keys)
       if (input.heroIllustrationPrompt && vertexEnabled()) {
-        const imgRes = await generateImageWithImagen({
+        const imgRes = await generateImage({
           userId: opts.userId,
           prompt: input.heroIllustrationPrompt,
           aspectRatio: "16:9",

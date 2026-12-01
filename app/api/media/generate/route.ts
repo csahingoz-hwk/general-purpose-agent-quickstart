@@ -1,9 +1,9 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/app/(auth)/auth";
 import {
-  generateImageWithImagen,
-  generateVideoWithVeo,
+  generateImage,
+  generateVideo,
   isMediaStudioEnabled,
 } from "@/lib/media/media-studio";
 
@@ -44,7 +44,7 @@ export async function POST(request: Request) {
   }
 
   if (parsed.data.kind === "image") {
-    const result = await generateImageWithImagen({
+    const result = await generateImage({
       userId: session.user.id,
       prompt: parsed.data.prompt,
       aspectRatio: parsed.data.aspectRatio,
@@ -69,10 +69,11 @@ export async function POST(request: Request) {
 
   const videoAspect =
     parsed.data.aspectRatio === "9:16" ? "9:16" : ("16:9" as const);
-  const result = await generateVideoWithVeo({
+  const result = await generateVideo({
     userId: session.user.id,
     prompt: parsed.data.prompt,
     aspectRatio: videoAspect,
+    background: (work) => after(work),
   });
   const status =
     result.status === "queued"
