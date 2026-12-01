@@ -36,7 +36,8 @@ export function ChatShell() {
     votes,
     earlierSummary,
     currentModelId,
-    setCurrentModelId,
+    currentEffort,
+    setChatModel,
   } = useActiveChat();
   const activity = useAgentActivity(status);
 
@@ -123,7 +124,8 @@ export function ChatShell() {
                       setEditingMessage(null);
                       setInput("");
                     }}
-                    onModelChange={setCurrentModelId}
+                    onModelChange={setChatModel}
+                    selectedEffort={currentEffort}
                     selectedModelId={currentModelId}
                     selectedVisibilityType={visibilityType}
                     sendMessage={

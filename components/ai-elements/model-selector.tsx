@@ -43,7 +43,7 @@ export const ModelSelectorContent = ({
   <PopoverContent
     align="start"
     className={cn(
-      "w-[min(20rem,calc(100vw-2rem))] p-0 rounded-xl border border-border/60 bg-card/95 backdrop-blur-xl shadow-[var(--shadow-float)]",
+      "w-[min(22rem,calc(100vw-2rem))] p-0 rounded-xl border border-border/60 bg-card/95 backdrop-blur-xl shadow-[var(--shadow-float)]",
       className
     )}
     side="top"
@@ -68,7 +68,7 @@ export const ModelSelectorInput = ({
 export type ModelSelectorListProps = ComponentProps<typeof CommandList>;
 
 export const ModelSelectorList = ({ className, ...props }: ModelSelectorListProps) => (
-  <CommandList className={cn("max-h-[280px]", className)} {...props} />
+  <CommandList className={cn("max-h-[min(420px,60dvh)]", className)} {...props} />
 );
 
 export type ModelSelectorEmptyProps = ComponentProps<typeof CommandEmpty>;
@@ -205,4 +205,20 @@ export const ModelSelectorName = ({
   ...props
 }: ModelSelectorNameProps) => (
   <span className={cn("flex-1 truncate text-left", className)} {...props} />
+);
+
+export type ModelSelectorNoteProps = ComponentProps<"p">;
+
+/** A plain-language note under the list (e.g. the automatic fallback). */
+export const ModelSelectorNote = ({
+  className,
+  ...props
+}: ModelSelectorNoteProps) => (
+  <p
+    className={cn(
+      "border-border/60 border-t px-3 py-2.5 text-[12px] text-muted-foreground leading-snug",
+      className
+    )}
+    {...props}
+  />
 );

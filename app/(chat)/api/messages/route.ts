@@ -70,5 +70,9 @@ export async function GET(request: Request) {
     visibility: chat.visibility,
     userId: chat.userId,
     isReadonly,
+    // Phase 3: the chat's own model, effort and bot (null = owner default).
+    modelId: chat.modelId ?? null,
+    effort: chat.effort ?? null,
+    botSlug: chat.botSlug ?? null,
   });
 }

@@ -18,14 +18,20 @@ import {
 } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { unstable_serialize } from "swr/infinite";
+import { saveChatModelSettings } from "@/app/(chat)/actions";
 import { useDataStream } from "@/components/chat/data-stream-provider";
 import { getChatHistoryPaginationKey } from "@/components/chat/sidebar-history";
 import { toast } from "@/components/chat/toast";
 import type { VisibilityType } from "@/components/chat/visibility-selector";
 import { useAutoResume } from "@/hooks/use-auto-resume";
 import { useUiLocale } from "@/hooks/use-ui-locale";
+import {
+  AUTO_MODEL_ID,
+  type Effort,
+  isPickable,
+  normalizeEffort,
+} from "@/lib/ai/catalog";
 import { expirePendingApprovalsOnNewUserTurn } from "@/lib/ai/conversation-state";
-import { DEFAULT_CHAT_MODEL } from "@/lib/ai/models";
 import type { Vote } from "@/lib/db/schema";
 import type { ChatMessage } from "@/lib/types";
 import { fetcher, fetchWithErrorHandlers, generateUUID } from "@/lib/utils";
@@ -49,7 +55,35 @@ type ActiveChatContextValue = {
   earlierSummary: string | null;
   currentModelId: string;
   setCurrentModelId: (id: string) => void;
+  /** Phase 3: the chat's thinking effort (null = Auto / model default). */
+  currentEffort: Effort | null;
+  /** Pick a model (and effort) for this chat; saved on the chat row. */
+  setChatModel: (modelId: string, effort?: Effort | null) => void;
 };
+
+/** Owner default for new chats: the last model picked anywhere. */
+const OWNER_DEFAULT_MODEL_COOKIE = "chat-model-default-v3";
+
+function readOwnerDefaultModel(): { modelId: string; effort: Effort | null } {
+  if (typeof document === "undefined") {
+    return { modelId: AUTO_MODEL_ID, effort: null };
+  }
+  const raw = document.cookie
+    .split("; ")
+    .find((row) => row.startsWith(`${OWNER_DEFAULT_MODEL_COOKIE}=`))
+    ?.split("=")[1];
+  const [modelId, effort] = decodeURIComponent(raw ?? "").split("|");
+  if (modelId && isPickable(modelId, "chat")) {
+    return { modelId, effort: normalizeEffort(modelId, effort) };
+  }
+  return { modelId: AUTO_MODEL_ID, effort: null };
+}
+
+function writeOwnerDefaultModel(modelId: string, effort: Effort | null) {
+  const maxAge = 60 * 60 * 24 * 365;
+  // biome-ignore lint/suspicious/noDocumentCookie: owner default for new chats
+  document.cookie = `${OWNER_DEFAULT_MODEL_COOKIE}=${encodeURIComponent(`${modelId}|${effort ?? ""}`)}; path=/; max-age=${maxAge}; samesite=lax`;
+}
 
 const ActiveChatContext = createContext<ActiveChatContextValue | null>(null);
 
@@ -84,17 +118,24 @@ export function ActiveChatProvider({ children }: { children: ReactNode }) {
   const chatId = chatIdFromUrl ?? newChatIdRef.current;
 
   // Error copy follows the UI language first (D15); sent with every turn.
-  const { locale: uiLocale } = useUiLocale();
+  const { locale: uiLocale, copy: uiCopy } = useUiLocale();
   const uiLocaleRef = useRef(uiLocale);
   useEffect(() => {
     uiLocaleRef.current = uiLocale;
   }, [uiLocale]);
+  const modelSaveFailedRef = useRef(uiCopy.modelSaveFailed);
+  modelSaveFailedRef.current = uiCopy.modelSaveFailed;
 
-  const [currentModelId, setCurrentModelId] = useState(DEFAULT_CHAT_MODEL);
+  const [currentModelId, setCurrentModelId] = useState<string>(AUTO_MODEL_ID);
   const currentModelIdRef = useRef(currentModelId);
   useEffect(() => {
     currentModelIdRef.current = currentModelId;
   }, [currentModelId]);
+  const [currentEffort, setCurrentEffort] = useState<Effort | null>(null);
+  const currentEffortRef = useRef(currentEffort);
+  useEffect(() => {
+    currentEffortRef.current = currentEffort;
+  }, [currentEffort]);
 
   const [input, setInput] = useState("");
   const { data: modelAvailability } = useSWR(
@@ -106,16 +147,11 @@ export function ActiveChatProvider({ children }: { children: ReactNode }) {
     if (modelAvailability?.status !== "ready") {
       return;
     }
-    if (
-      !modelAvailability.models.some(
-        (model: { id: string }) => model.id === currentModelId
-      )
-    ) {
-      const selected = modelAvailability.defaultModelId;
-      if (selected) {
-        currentModelIdRef.current = selected;
-        setCurrentModelId(selected);
-      }
+    // Unavailable catalogue entries stay selected (shown greyed; the server
+    // answers with Auto and says so). Unknown ids go back to Auto.
+    if (!isPickable(currentModelId, "chat")) {
+      currentModelIdRef.current = AUTO_MODEL_ID;
+      setCurrentModelId(AUTO_MODEL_ID);
     }
   }, [modelAvailability, currentModelId]);
 
@@ -195,6 +231,9 @@ export function ActiveChatProvider({ children }: { children: ReactNode }) {
                 ? { messages: request.messages }
                 : { message: lastMessage }),
             selectedChatModel: currentModelIdRef.current,
+            ...(currentEffortRef.current
+              ? { selectedEffort: currentEffortRef.current }
+              : {}),
             selectedVisibilityType: visibility,
             timeZone: browserTimeZone(),
             uiLocale: uiLocaleRef.current,
@@ -281,25 +320,56 @@ export function ActiveChatProvider({ children }: { children: ReactNode }) {
     }
   }, [chatId, isNewChat, setMessages]);
 
+  // Phase 3 (A3.1): a chat shows its own saved model; a new chat (or one
+  // saved before Phase 3) starts from the owner default.
+  const appliedChoiceForRef = useRef<string | null>(null);
   useEffect(() => {
-    if (modelAvailability?.status === "ready") {
-      const cookieModel = document.cookie
-        .split("; ")
-        .find((row) => row.startsWith("chat-model-manual-v2="))
-        ?.split("=")[1];
-      if (cookieModel) {
-        const candidate = decodeURIComponent(cookieModel);
-        if (
-          modelAvailability?.models?.some(
-            (model: { id: string }) => model.id === candidate
-          )
-        ) {
-          currentModelIdRef.current = candidate;
-          setCurrentModelId(candidate);
-        }
-      }
+    const key = isNewChat ? `new:${chatId}` : chatData ? chatId : null;
+    if (!key || appliedChoiceForRef.current === key) {
+      return;
     }
-  }, [modelAvailability]);
+    appliedChoiceForRef.current = key;
+    const saved =
+      !isNewChat && chatData?.modelId && isPickable(chatData.modelId, "chat")
+        ? {
+            modelId: chatData.modelId as string,
+            effort: normalizeEffort(chatData.modelId, chatData.effort),
+          }
+        : readOwnerDefaultModel();
+    currentModelIdRef.current = saved.modelId;
+    currentEffortRef.current = saved.effort;
+    setCurrentModelId(saved.modelId);
+    setCurrentEffort(saved.effort);
+  }, [chatId, chatData, isNewChat]);
+
+  const setChatModel = useCallback(
+    (modelId: string, effort?: Effort | null) => {
+      if (!isPickable(modelId, "chat")) {
+        return;
+      }
+      const nextEffort =
+        effort === undefined
+          ? normalizeEffort(modelId, null)
+          : normalizeEffort(modelId, effort);
+      currentModelIdRef.current = modelId;
+      currentEffortRef.current = nextEffort;
+      setCurrentModelId(modelId);
+      setCurrentEffort(nextEffort);
+      writeOwnerDefaultModel(modelId, nextEffort);
+      if (!isNewChat || messagesRef.current.length > 0) {
+        saveChatModelSettings({ chatId, modelId, effort: nextEffort })
+          .then(() =>
+            mutate(
+              `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/api/messages?chatId=${chatId}`
+            )
+          )
+          .catch(() => {
+            toast({ type: "error", description: modelSaveFailedRef.current });
+          });
+      }
+    },
+    [chatId, isNewChat, mutate]
+  );
 
   const hasAppendedQueryRef = useRef(false);
   useEffect(() => {
@@ -364,6 +434,8 @@ export function ActiveChatProvider({ children }: { children: ReactNode }) {
       earlierSummary,
       currentModelId,
       setCurrentModelId,
+      currentEffort,
+      setChatModel,
     }),
     [
       chatId,
@@ -383,6 +455,8 @@ export function ActiveChatProvider({ children }: { children: ReactNode }) {
       votes,
       earlierSummary,
       currentModelId,
+      currentEffort,
+      setChatModel,
     ]
   );
 

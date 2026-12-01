@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS "ModelUsage" (
   "model" text NOT NULL,
   "fallbackReason" text,
   "createdAt" timestamptz NOT NULL DEFAULT now(),
-  "reservedUsd" numeric(16,9) NOT NULL CHECK ("reservedUsd" >= 0),
+  "reservedUsd" numeric(16,9) NOT NULL DEFAULT 0 CHECK ("reservedUsd" >= 0),
   "estimatedUsd" numeric(16,9),
   "inputTokens" integer,
   "cachedInputTokens" integer,

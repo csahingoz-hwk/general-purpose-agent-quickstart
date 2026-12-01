@@ -90,7 +90,7 @@ CREATE TABLE IF NOT EXISTS "BotProfile" (
   "name" varchar(120) NOT NULL,
   "description" varchar(280) NOT NULL DEFAULT '',
   "soul" text NOT NULL,
-  "defaultModel" varchar(64) NOT NULL DEFAULT 'gpt-6-luna',
+  "defaultModel" varchar(64) NOT NULL DEFAULT 'auto',
   "mascotVariant" varchar(32) NOT NULL DEFAULT 'blue',
   "skillSlugs" jsonb NOT NULL DEFAULT '[]'::jsonb,
   "updatedAt" timestamptz NOT NULL DEFAULT now(),

@@ -44,6 +44,11 @@ export const chat = pgTable("Chat", {
   visibility: varchar("visibility", { enum: ["public", "private"] })
     .notNull()
     .default("private"),
+  // Phase 3: per-chat model choice (catalogue id, "auto" or null = owner
+  // default), effort, and the bot this chat talks to.
+  modelId: varchar("modelId", { length: 64 }),
+  effort: varchar("effort", { length: 16 }),
+  botSlug: varchar("botSlug", { length: 80 }),
 });
 
 export type Chat = InferSelectModel<typeof chat>;

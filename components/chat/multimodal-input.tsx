@@ -3,7 +3,7 @@
 import type { UseChatHelpers } from "@ai-sdk/react";
 import type { UIMessage } from "ai";
 import equal from "fast-deep-equal";
-import { ArrowUpIcon, CheckIcon, PlusIcon } from "lucide-react";
+import { ArrowUpIcon, PlusIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
@@ -19,23 +19,8 @@ import {
 import { toast } from "sonner";
 import useSWR from "swr";
 import { useLocalStorage, useWindowSize } from "usehooks-ts";
-import {
-  ModelSelector,
-  ModelSelectorContent,
-  ModelSelectorGroup,
-  ModelSelectorInput,
-  ModelSelectorItem,
-  ModelSelectorList,
-  ModelSelectorName,
-  ModelSelectorTrigger,
-} from "@/components/ai-elements/model-selector";
 import { useUiLocale } from "@/hooks/use-ui-locale";
-import {
-  AUTO_ROUTING_MODEL_ID,
-  resolveModelPickerOptions,
-  resolveModelPickerTriggerState,
-} from "@/lib/ai/model-picker";
-import { type ChatModel, DEFAULT_CHAT_MODEL } from "@/lib/ai/models";
+import type { Effort } from "@/lib/ai/catalog";
 import type { Attachment, ChatMessage } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
@@ -47,6 +32,7 @@ import {
 } from "../ai-elements/prompt-input";
 import { Button } from "../ui/button";
 import { StopIcon } from "./icons";
+import { ModelPicker } from "./model-picker";
 import { PreviewAttachment } from "./preview-attachment";
 import {
   type SlashCommand,
@@ -63,12 +49,6 @@ import {
 // Roughly six lines of 16px/1.625 text; beyond this the textarea scrolls.
 const COMPOSER_MAX_HEIGHT_PX = 176;
 
-function setCookie(name: string, value: string) {
-  const maxAge = 60 * 60 * 24 * 365;
-  // biome-ignore lint/suspicious/noDocumentCookie: needed for client-side cookie setting
-  document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=${maxAge}`;
-}
-
 function PureMultimodalInput({
   chatId,
   input,
@@ -82,6 +62,7 @@ function PureMultimodalInput({
   sendMessage,
   className,
   selectedModelId,
+  selectedEffort = null,
   onModelChange,
   editingMessage,
   onCancelEdit,
@@ -101,7 +82,8 @@ function PureMultimodalInput({
   className?: string;
   selectedVisibilityType: VisibilityType;
   selectedModelId: string;
-  onModelChange?: (modelId: string) => void;
+  selectedEffort?: Effort | null;
+  onModelChange?: (modelId: string, effort: Effort | null) => void;
   editingMessage?: ChatMessage | null;
   onCancelEdit?: () => void;
   isLoading?: boolean;
@@ -119,12 +101,9 @@ function PureMultimodalInput({
       }),
     { revalidateOnFocus: true, dedupingInterval: 60_000 }
   );
-  const modelReady =
-    modelAvailability?.status === "ready" &&
-    (selectedModelId === AUTO_ROUTING_MODEL_ID ||
-      modelAvailability.models?.some(
-        (model: ChatModel) => model.id === selectedModelId
-      ));
+  // Any catalogue choice can be sent: a model that can't run right now
+  // (Mac lanes) is answered by Auto with a visible note (Phase 3, §5.4).
+  const modelReady = modelAvailability?.status === "ready";
   const voiceReadiness = useVoiceReadiness();
   const { setTheme, resolvedTheme } = useTheme();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -595,9 +574,10 @@ function PureMultimodalInput({
                 );
               }}
             />
-            <ModelSelectorCompact
+            <ModelPicker
               messages={messages}
-              onModelChange={onModelChange}
+              onChange={onModelChange}
+              selectedEffort={selectedEffort}
               selectedModelId={selectedModelId}
             />
           </PromptInputTools>
@@ -662,6 +642,9 @@ export const MultimodalInput = memo(
     if (prevProps.selectedModelId !== nextProps.selectedModelId) {
       return false;
     }
+    if (prevProps.selectedEffort !== nextProps.selectedEffort) {
+      return false;
+    }
     if (prevProps.editingMessage !== nextProps.editingMessage) {
       return false;
     }
@@ -712,98 +695,6 @@ function PureAttachmentsButton({
 }
 
 const AttachmentsButton = memo(PureAttachmentsButton);
-
-function PureModelSelectorCompact({
-  messages,
-  selectedModelId,
-  onModelChange,
-}: {
-  messages: UIMessage[];
-  selectedModelId: string;
-  onModelChange?: (modelId: string) => void;
-}) {
-  const { locale, copy } = useUiLocale();
-  const [open, setOpen] = useState(false);
-  const { data } = useSWR(
-    `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/api/models`,
-    (url: string) =>
-      fetch(url).then((response) => {
-        if (!response.ok) {
-          throw new Error("Model check failed");
-        }
-        return response.json();
-      }),
-    { revalidateOnFocus: true, dedupingInterval: 60_000 }
-  );
-  const models: ChatModel[] =
-    data?.status === "ready" ? (data.models ?? []) : [];
-  const options = resolveModelPickerOptions(models, locale);
-  const trigger = resolveModelPickerTriggerState({
-    selectedModelId,
-    models,
-    messages,
-    locale,
-  });
-  if (!trigger) {
-    return (
-      <span className="px-2 text-sm text-muted-foreground">
-        {copy.chatNotReady}
-      </span>
-    );
-  }
-  const effectiveSelectedId =
-    selectedModelId === AUTO_ROUTING_MODEL_ID
-      ? DEFAULT_CHAT_MODEL
-      : selectedModelId;
-  return (
-    <ModelSelector onOpenChange={setOpen} open={open}>
-      <ModelSelectorTrigger asChild>
-        <Button
-          aria-label={trigger.ariaLabel}
-          className="h-11 max-w-[11.5rem] gap-1.5 rounded-full px-3 text-[14px] font-medium text-muted-foreground hover:bg-control sm:max-w-[13.5rem] md:h-11"
-          data-testid="model-selector"
-          variant="ghost"
-        >
-          <ModelSelectorName>{trigger.label}</ModelSelectorName>
-        </Button>
-      </ModelSelectorTrigger>
-      <ModelSelectorContent>
-        {options.length > 5 && (
-          <ModelSelectorInput placeholder={copy.modelSearchPlaceholder} />
-        )}
-        <ModelSelectorList>
-          <ModelSelectorGroup heading={copy.modelMenuHeading}>
-            {options.map((option) => (
-              <ModelSelectorItem
-                className="min-h-11 items-start gap-2 md:min-h-0"
-                key={option.id}
-                keywords={[option.name, option.description]}
-                onSelect={() => {
-                  onModelChange?.(option.id);
-                  setCookie("chat-model-manual-v2", option.id);
-                  setOpen(false);
-                }}
-                value={option.id}
-              >
-                <div className="min-w-0 flex-1">
-                  <ModelSelectorName>{option.name}</ModelSelectorName>
-                  <p className="text-[13px] text-muted-foreground">
-                    {option.description}
-                  </p>
-                </div>
-                {option.id === effectiveSelectedId && (
-                  <CheckIcon aria-label="Selected" className="mt-0.5 size-4" />
-                )}
-              </ModelSelectorItem>
-            ))}
-          </ModelSelectorGroup>
-        </ModelSelectorList>
-      </ModelSelectorContent>
-    </ModelSelector>
-  );
-}
-
-const ModelSelectorCompact = memo(PureModelSelectorCompact);
 
 function PureStopButton({
   stop,

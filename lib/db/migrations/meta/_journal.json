@@ -71,6 +71,13 @@
       "when": 1796109681509,
       "tag": "0009_phase2_background_task",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796128321140,
+      "tag": "0010_phase3_chat_model",
+      "breakpoints": true
     }
   ]
 }

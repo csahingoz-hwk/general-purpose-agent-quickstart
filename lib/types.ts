@@ -78,6 +78,17 @@ export type CustomUIDataTypes = {
     isFallback: boolean;
     fallbackFrom?: string;
     escalated?: boolean;
+    /** Phase 3: the effort the turn ran with. */
+    effort?: string;
+    /** Phase 3: why the chat's chosen model could not run (e.g. needs_mac). */
+    unavailableReason?: string;
+  };
+  /** Phase 3 (A3.3): the owner asked about a model that can't run now. */
+  "model-connect": {
+    modelId: string;
+    modelName: string;
+    reason: string;
+    connectHref: string;
   };
   "earlier-summary": string;
 };

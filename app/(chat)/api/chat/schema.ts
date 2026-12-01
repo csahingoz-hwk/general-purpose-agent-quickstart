@@ -40,7 +40,9 @@ export const postRequestBodySchema = z
     messages: z.array(toolApprovalMessageSchema).optional(),
     editedDraftApproval: editedDraftApprovalSchema.optional(),
     retry: z.boolean().optional(),
-    selectedChatModel: z.string(),
+    selectedChatModel: z.string().max(64),
+    /** Phase 3: the chat's thinking effort (ignored for Auto). */
+    selectedEffort: z.enum(["low", "medium", "high", "xhigh"]).optional(),
     selectedBotSlug: z.string().max(64).optional(),
     timeZone: z.string().max(64).optional(),
     selectedVisibilityType: z.enum(["public", "private"]),

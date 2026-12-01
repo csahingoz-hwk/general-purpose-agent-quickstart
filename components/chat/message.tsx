@@ -1,13 +1,15 @@
 "use client";
 import type { UseChatHelpers } from "@ai-sdk/react";
+import { getCatalogEntry } from "@/lib/ai/catalog";
 import { isRedundantVisualCloudErrorPart } from "@/lib/ai/conversation-state";
+import { getModelDisplayName } from "@/lib/ai/models";
 import { isScreenHandoffPayload } from "@/lib/cloud-computer/screen-handoff";
 import type { Vote } from "@/lib/db/schema";
 import { readFixturePayload } from "@/lib/fixtures";
 import type { MascotState } from "@/lib/mascot";
 import { visualPayload } from "@/lib/openui/attach";
 import type { ChatMessage } from "@/lib/types";
-import { getCopy, type UiLocale } from "@/lib/ui-copy";
+import { fillCopy, getCopy, type UiLocale } from "@/lib/ui-copy";
 import { cn, sanitizeText } from "@/lib/utils";
 import { MessageContent, MessageResponse } from "../ai-elements/message";
 import { Shimmer } from "../ai-elements/shimmer";
@@ -41,6 +43,7 @@ import { useMascotPreference } from "./mascot-preference";
 import { isMediaPreviewPayload, MediaPreviewCard } from "./media-preview-card";
 import { MessageActions } from "./message-actions";
 import { MessageReasoning } from "./message-reasoning";
+import { ModelConnectCard } from "./model-connect-card";
 import { OpenUiCard } from "./openui-card";
 import { OutboundDraftCard } from "./outbound-draft-card";
 import { PreviewAttachment } from "./preview-attachment";
@@ -107,6 +110,13 @@ const PurePreviewMessage = ({
     ? [...message.parts].reverse().find((p) => p.type === "data-model-used")
         ?.data
     : undefined;
+  const modelConnect = isAssistant
+    ? message.parts.find((p) => p.type === "data-model-connect")?.data
+    : undefined;
+  const fallbackFromName = modelUsed?.fallbackFrom
+    ? (getCatalogEntry(modelUsed.fallbackFrom)?.label[locale] ??
+      getModelDisplayName(modelUsed.fallbackFrom))
+    : null;
   const agentSteps: AgentLoopStepItem[] = isAssistant
     ? message.parts
         .filter((p) => p.type === "data-task-step")
@@ -960,10 +970,15 @@ const PurePreviewMessage = ({
           />
           <span className="truncate">
             {modelUsed.isFallback && modelUsed.modelId === "claude-haiku-5.5"
-              ? locale === "tr"
-                ? `${modelUsed.modelName} · Copilot yedek`
-                : `${modelUsed.modelName} · Copilot fallback`
-              : modelUsed.modelName}
+              ? fillCopy(copy.modelCopilotFallbackBadge, {
+                  model: modelUsed.modelName,
+                })
+              : modelUsed.unavailableReason && fallbackFromName
+                ? fillCopy(copy.modelUnavailableBadge, {
+                    model: fallbackFromName,
+                    used: modelUsed.modelName,
+                  })
+                : modelUsed.modelName}
           </span>
         </div>
       )}
@@ -971,6 +986,17 @@ const PurePreviewMessage = ({
         <AgentLoopStepStrip locale={locale} steps={agentSteps} />
       )}
       {parts}
+      {modelConnect && (
+        <ModelConnectCard
+          connectHref={modelConnect.connectHref}
+          locale={locale}
+          modelName={
+            getCatalogEntry(modelConnect.modelId)?.label[locale] ??
+            modelConnect.modelName
+          }
+          reason={modelConnect.reason}
+        />
+      )}
       {fixture && <FixtureCard locale={locale} payload={fixture} />}
       {actions}
     </>

@@ -121,11 +121,17 @@ export async function saveChat({
   userId,
   title,
   visibility,
+  modelId,
+  effort,
+  botSlug,
 }: {
   id: string;
   userId: string;
   title: string;
   visibility: VisibilityType;
+  modelId?: string | null;
+  effort?: string | null;
+  botSlug?: string | null;
 }) {
   try {
     return await db.insert(chat).values({
@@ -134,6 +140,9 @@ export async function saveChat({
       userId,
       title,
       visibility,
+      modelId: modelId ?? null,
+      effort: effort ?? null,
+      botSlug: botSlug ?? null,
     });
   } catch (_error) {
     throw new ChatbotError("bad_request:database", "Failed to save chat");
@@ -584,6 +593,49 @@ export async function updateChatVisibilityById({
     throw new ChatbotError(
       "bad_request:database",
       "Failed to update chat visibility by id"
+    );
+  }
+}
+
+/**
+ * Phase 3: the chat's model, effort and bot (A3.1). Scoped to the owner so a
+ * crafted request can't change someone else's chat.
+ */
+export async function updateChatModelSettings({
+  chatId,
+  userId,
+  modelId,
+  effort,
+  botSlug,
+}: {
+  chatId: string;
+  userId: string;
+  modelId?: string | null;
+  effort?: string | null;
+  botSlug?: string | null;
+}) {
+  const values: Partial<Pick<Chat, "modelId" | "effort" | "botSlug">> = {};
+  if (modelId !== undefined) {
+    values.modelId = modelId;
+  }
+  if (effort !== undefined) {
+    values.effort = effort;
+  }
+  if (botSlug !== undefined) {
+    values.botSlug = botSlug;
+  }
+  if (Object.keys(values).length === 0) {
+    return;
+  }
+  try {
+    return await db
+      .update(chat)
+      .set(values)
+      .where(and(eq(chat.id, chatId), eq(chat.userId, userId)));
+  } catch (_error) {
+    throw new ChatbotError(
+      "bad_request:database",
+      "Failed to update chat model settings"
     );
   }
 }

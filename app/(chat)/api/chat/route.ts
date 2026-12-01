@@ -23,6 +23,13 @@ import {
   formatTurnToolFailuresBlock,
   resolveLiveCapabilityManifest,
 } from "@/lib/ai/capability-manifest";
+import { isPickable, normalizeEffort } from "@/lib/ai/catalog";
+import { detectAskedUnavailableModel } from "@/lib/ai/catalog/ask";
+import {
+  computeModelAvailability,
+  isMacModelBridgeOnline,
+  resolveUnavailableChoice,
+} from "@/lib/ai/catalog/availability";
 import {
   budgetModelMessages,
   DEFAULT_REPLY_TOKENS,
@@ -138,6 +145,7 @@ import {
   saveChat,
   saveDocument,
   saveMessages,
+  updateChatModelSettings,
   updateMessage,
 } from "@/lib/db/queries";
 import type { DBMessage } from "@/lib/db/schema";
@@ -271,6 +279,7 @@ export async function POST(request: Request) {
       messages,
       editedDraftApproval,
       selectedChatModel,
+      selectedEffort,
       selectedBotSlug,
       selectedVisibilityType,
       timeZone,
@@ -295,12 +304,36 @@ export async function POST(request: Request) {
     if (availability.status !== "ready") {
       return new ChatbotError("offline:model_setup").toResponse();
     }
+    // Phase 3: the chat's model choice (§5.2). A catalogue entry that can't
+    // run right now (Mac lanes before Phase 5) falls back at once to Auto
+    // with a visible note (§5.4 rule 3); the owner's pick stays saved.
+    const fixtureMode = isSyntheticSdk7FixtureMode();
+    const catalogAvailability = computeModelAvailability({
+      vertexReady: availability.status === "ready",
+      copilotReady: copilotFallbackEnabled(),
+      macBridgeOnline: isMacModelBridgeOnline(),
+    });
+    const unavailableChoice = fixtureMode
+      ? null
+      : resolveUnavailableChoice(selectedChatModel, catalogAvailability);
+    const choiceId = unavailableChoice
+      ? AUTO_ROUTING_MODEL_ID
+      : selectedChatModel;
+    const isAutoChoice = choiceId === AUTO_ROUTING_MODEL_ID;
+    const choiceEffort = normalizeEffort(choiceId, selectedEffort);
+    const savedModelId =
+      !fixtureMode && isPickable(selectedChatModel, "chat")
+        ? selectedChatModel
+        : null;
+    const savedEffort = savedModelId
+      ? normalizeEffort(savedModelId, selectedEffort)
+      : null;
     const resolvedRequestedModel =
-      selectedChatModel === AUTO_ROUTING_MODEL_ID
+      choiceId === AUTO_ROUTING_MODEL_ID
         ? "defaultModelId" in availability && availability.defaultModelId
           ? availability.defaultModelId
           : (availability.models[0]?.id ?? "")
-        : selectedChatModel;
+        : choiceId;
     if (
       !availability.models.some((model) => model.id === resolvedRequestedModel)
     ) {
@@ -452,7 +485,24 @@ export async function POST(request: Request) {
         userId: session.user.id,
         title: newChatTitle,
         visibility: selectedVisibilityType,
+        modelId: savedModelId,
+        effort: savedEffort,
+        botSlug: selectedBotSlug?.trim() || null,
       });
+    }
+    if (
+      chat &&
+      savedModelId &&
+      (chat.modelId !== savedModelId || (chat.effort ?? null) !== savedEffort)
+    ) {
+      // The picker also saves on change; this keeps the row right when the
+      // owner switched models on another device mid-conversation.
+      updateChatModelSettings({
+        chatId: id,
+        userId: session.user.id,
+        modelId: savedModelId,
+        effort: savedEffort,
+      }).catch(() => null);
     }
 
     // Retry can happen before or after the server accepted the original turn.
@@ -580,7 +630,10 @@ export async function POST(request: Request) {
       availableModelIds: availability.models.map((model) => model.id),
       userText: finalUserText,
       requestedTools: intentMatchedTools,
-      baseEffort: modelConfig?.reasoningEffort,
+      baseEffort: isAutoChoice
+        ? modelConfig?.reasoningEffort
+        : (choiceEffort ?? modelConfig?.reasoningEffort),
+      explicitChoice: !isAutoChoice && !fixtureMode,
     });
     chatModel = turnEscalation.modelId;
     const effectiveReasoningEffort = turnEscalation.reasoningEffort;
@@ -897,10 +950,32 @@ export async function POST(request: Request) {
             data: {
               modelId: chatModel,
               modelName: getModelDisplayName(chatModel),
-              isFallback: false,
+              isFallback: Boolean(unavailableChoice),
+              ...(unavailableChoice
+                ? {
+                    fallbackFrom: unavailableChoice.fallbackFrom,
+                    unavailableReason: unavailableChoice.reason,
+                  }
+                : {}),
               escalated: turnEscalation.escalated,
+              effort: effectiveReasoningEffort,
             },
           });
+          const askedUnavailable = detectAskedUnavailableModel(
+            finalUserText,
+            catalogAvailability
+          );
+          if (askedUnavailable?.reason && askedUnavailable.connectHref) {
+            dataStream.write({
+              type: "data-model-connect",
+              data: {
+                modelId: askedUnavailable.id,
+                modelName: askedUnavailable.label.en,
+                reason: askedUnavailable.reason,
+                connectHref: askedUnavailable.connectHref,
+              },
+            });
+          }
           if (threadSummary.record?.summaryText) {
             dataStream.write({
               type: "data-earlier-summary",
@@ -1396,9 +1471,18 @@ export async function POST(request: Request) {
               data: {
                 modelId: resolvedModelId,
                 modelName: getModelDisplayName(resolvedModelId),
-                isFallback: execution.fallbackUsed,
-                ...(execution.fallbackUsed ? { fallbackFrom: chatModel } : {}),
+                isFallback:
+                  execution.fallbackUsed || Boolean(unavailableChoice),
+                ...(execution.fallbackUsed
+                  ? { fallbackFrom: chatModel }
+                  : unavailableChoice
+                    ? {
+                        fallbackFrom: unavailableChoice.fallbackFrom,
+                        unavailableReason: unavailableChoice.reason,
+                      }
+                    : {}),
                 escalated: turnEscalation.escalated,
+                effort: effectiveReasoningEffort,
               },
             },
           ];
