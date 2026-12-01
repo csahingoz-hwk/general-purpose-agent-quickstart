@@ -81,15 +81,18 @@ Note on `gateway-readiness.test.ts`: with this worktree's `.vercel/` project lin
 | Step | Result |
 |---|---|
 | Output ceiling probe (`probe-output-limits.ts`) | Vertex: `maxOutputTokens` 10,000,000 → HTTP 400 "maximum supported value is 1048576" (both models); 65,537 and 131,072 accepted. Metadata endpoint has no token fields. |
-| d) Forced first byte, EN (1.5 s) | **pass** — `timeout_first_byte` after 1,560 ms: "The model didn't start replying in time, so this reply was stopped. No partial answer was kept. Ref: 25EA6CKR"; same ref in the server log line |
+| d) Forced first byte, EN (1.5 s) | **pass** — `timeout_first_byte` after 1,560 ms (re-run: 1,514 ms, Ref: AW2HGR34): "The model didn't start replying in time, so this reply was stopped. No partial answer was kept. Ref: 25EA6CKR"; same ref in the server log line |
 | d) Forced first byte, TR (1.5 s) | **pass** — 1,509 ms: "Model zamanında yanıt vermeye başlamadı, bu yüzden yanıt durduruldu. Kısmi yanıt korunmadı. Referans: YTJ5D7CA"; same ref in the server log |
 | d) Retry after removing the variable | **blocked by Vertex 429** — shown to the user as the named rate error: "Vertex AI quota or rate limit (429) was reached… Ref: 7PG6AXTE" |
-| a) EN bakery page (Neon, fallback Hydrogen) | **not run to completion — Vertex 429** on every attempt (both models) |
-| b) TR fırın page | **not run — Vertex 429** |
-| c) 3,000-word sourdough guide | **not run — Vertex 429** |
-| e) Forced idle cut + Continue | **not run — Vertex 429** |
+| a) EN bakery page, Gemini 4 Neon, through the real html generator | **pass** — 125.4 s stream (old 55 s Neon cut would have killed it), first chunk 7.3 s, 542 deltas, finish `stop`; **1,255 lines, 42,181 bytes**, starts `<!doctype html>`, ends `</html>`, `lang="en"`, hero / three cards / pricing / FAQ accordion / dark toggle; sha256 `2ecdb135f04872f8c84d009787d6b4d92a3168ec763cd8ed3b7e7ce823604a25` |
+| b) TR fırın page, Gemini 4 Neon | **pass** — 121.4 s stream, first chunk 22.1 s; **1,173 lines, 38,702 bytes**, ends `</html>`, `lang="tr"`, contains ş ğ ı İ ö ü ç; sha256 `a0ff1740009245a9cfc29efabc51dccac9161c0507fa024f44908494e5e2b840` |
+| c) 3,000-word sourdough guide, Gemini 4 Neon | **pass** — **4,887 words**, 40 headings, finish `stop`, 107.5 s total (first chunk 43.5 s); longer than the old 55 s cut |
+| c) Same on Hydrogen | blocked by Vertex 429 (named `rate` error, Ref: GQND4M2J) |
+| e) Forced idle cut (250 ms) + Continue | **not run — Vertex 429** at that moment (shown as named `rate` error, Ref: BE9GDAC6). Covered by unit tests only; A1.9 stays on the preview list. |
 
-From about 23:25 UTC on 30 Nov the Vertex project returned `429 RESOURCE_EXHAUSTED` for **every** request, including 64-token "Say ok." probes on both models, for more than 75 minutes (probe log in `phase1-local.log`, attempts in `phase1-local-429-attempts.log`). It is not caused by the new output allowance: small and large `maxOutputTokens` failed alike, and the same allowance was accepted earlier in the session. The project is shared with production, so production traffic or another client may be consuming the quota; Phase 0's billing/quota check should look at this. Re-run when quota is back:
+The Vertex project returned `429 RESOURCE_EXHAUSTED` for **every** request — including 64-token "Say ok." probes on both models — from about 23:25 UTC on 30 Nov to 01:08 UTC on 1 Dec (probe log in `phase1-local.log`, earlier attempts in `phase1-local-429-attempts.log`). The new output allowance is not the cause: small and large `maxOutputTokens` failed alike, and once quota returned the 49k-allowance page requests succeeded. The project is shared with production; Phase 0's quota check should look at this. Every 429 reached the user as the named `rate` error with a reference, never the generic sentence.
+
+To re-run:
 
 ```
 pnpm exec tsx scripts/acceptance/wait-for-vertex.ts && pnpm exec tsx scripts/acceptance/phase1-local.ts
@@ -98,19 +101,21 @@ pnpm exec tsx scripts/acceptance/phase1-preview.ts
 
 ### Preview proof (`scripts/acceptance/phase1-preview.ts`)
 
-The real `HtmlArtifactView` → `HtmlSandboxFrame` bundled with esbuild and styled with the app's Tailwind CSS, served by a throwaway local server that plays the app (sets a Lax session cookie, serves `/api/history`, applies the same `Origin: null` rule as `proxy.ts`). Because no Gemini page could be generated, the viewer was exercised with a **hand-written fixture** (`scripts/acceptance/fixtures/viewer-fixture-tr.html`, labelled as such in the page). This proves the viewer, not the model's page.
+The real `HtmlArtifactView` → `HtmlSandboxFrame`, bundled with esbuild and styled with the app's Tailwind CSS, served by a throwaway local server that plays the app (sets a Lax session cookie, serves `/api/history`, applies the same `Origin: null` rule as `proxy.ts`). No app routes, auth or database. Run on the two Gemini pages above, plus a small hand-written fixture (`scripts/acceptance/fixtures/viewer-fixture-tr.html`, labelled as not model output) used while Vertex was down.
 
-| Check | Chromium, 1440 px | WebKit (Safari engine), 390 px iPhone 13 profile |
-|---|---|---|
-| Frame sandbox | `allow-scripts` | `allow-scripts` |
-| Preview renders, Turkish labels (Önizleme / Kod / Tam ekran / İndir / Kopyala) | pass | pass |
-| Accordion (`<details>`) opens inside the frame | pass | pass |
-| Dark-mode toggle works inside the frame (`data-theme` → dark, background rgb(255,250,243) → rgb(23,18,14)) | pass | pass |
-| Download: file SHA-256 = stored content SHA-256 (`0029777351948dd3…`, 3,333 bytes, `fikstur-altin-kabuk-firini.html`) | pass | pass |
-| Full screen shows the same page (srcdoc identical) | pass | pass |
-| Code view shows the source | pass | pass |
+| Check | bakery-en, Chromium 1440 px | bakery-en, WebKit 390 px | firin-tr, Chromium 1440 px | firin-tr, WebKit 390 px |
+|---|---|---|---|---|
+| Frame sandbox = `allow-scripts` | pass | pass | pass | pass |
+| Viewer labels in the UI language | EN | EN | TR (Önizleme / Kod / Tam ekran / İndir / Kopyala) | TR |
+| FAQ accordion opens inside the frame (`faq-btn-2` → `aria-expanded="true"`) | pass | pass | pass | pass |
+| Dark-mode toggle changes the page inside the frame | pass | pass | pass | pass |
+| Download SHA-256 = stored SHA-256 | pass (42,181 B) | pass | pass (38,702 B) | pass |
+| Full screen shows the same page | pass | pass | pass | pass |
+| Code view shows the source | pass | pass | pass | pass |
 
-Screenshots: `scripts/acceptance/out/viewer-fixture-tr-chromium-desktop-{preview,after-interaction,fullscreen,code}.png`, `scripts/acceptance/out/viewer-fixture-tr-webkit-mobile390-{preview,after-interaction,fullscreen,code}.png`.
+WebKit is Safari's engine with the iPhone 13 profile at 390 px; a real iPhone is still on the preview list.
+
+Screenshots (`scripts/acceptance/out/`): `bakery-en-chromium-desktop-{preview,after-interaction,fullscreen,code}.png`, `bakery-en-webkit-mobile390-{…}.png`, `firin-tr-chromium-desktop-{…}.png`, `firin-tr-webkit-mobile390-{…}.png` (and the fixture's `viewer-fixture-tr-*`).
 
 ### A1.8 hostile page
 
@@ -139,7 +144,7 @@ Screenshots: `scripts/acceptance/out/a18-hostile-chromium.png`, `scripts/accepta
 Preview and Production currently share one `DATABASE_URL`, and `pnpm build` runs migrations, so none of this was deployed:
 
 - **A1.1** 30-prompt EN/TR mixed suite (needs the real app, connectors and DB).
-- **A1.3 / A1.5 in the app**: `Document.kind = 'html'` row, panel opening beside chat (unit + local proof only so far).
+- **A1.3 / A1.5 in the app**: `Document.kind = 'html'` row and the panel opening beside chat (pages, preview, download and full screen are proven locally above; the in-app path with the DB is not).
 - **A1.6** edit and versions (needs saved documents).
 - **A1.7** on preview: `VERTEX_UPSTREAM_TIMEOUT_MS=2000`, check the reference id in Vercel logs, Retry after removing it.
 - **A1.9** on preview with `VERTEX_IDLE_TIMEOUT_MS=1000`.

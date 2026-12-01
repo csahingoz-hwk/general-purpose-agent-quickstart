@@ -187,13 +187,21 @@ async function checkInteractivity(p: Page) {
     const after = await details.evaluate((d) => (d as HTMLDetailsElement).open);
     out.accordion = { kind: "details", before, after, works: before !== after };
   } else {
-    const trigger = frame.locator('[aria-expanded="false"]').first();
-    if ((await trigger.count()) > 0) {
-      await trigger.scrollIntoViewIfNeeded();
-      await trigger.click();
+    const candidate = frame.locator('[aria-expanded="false"]').first();
+    if ((await candidate.count()) > 0) {
+      // Pin the element: the selector would re-resolve to the next closed item.
+      const handle = await candidate.elementHandle();
+      const id = await handle?.getAttribute("id");
+      await handle?.scrollIntoViewIfNeeded();
+      await handle?.click();
       await p.waitForTimeout(400);
-      const after = await trigger.getAttribute("aria-expanded");
-      out.accordion = { kind: "aria-expanded", after, works: after === "true" };
+      const after = await handle?.getAttribute("aria-expanded");
+      out.accordion = {
+        kind: "aria-expanded",
+        element: id,
+        after,
+        works: after === "true",
+      };
     } else {
       out.accordion = { works: false, note: "no accordion control found" };
     }
