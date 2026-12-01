@@ -2,8 +2,8 @@ import { auth } from "@/app/(auth)/auth";
 import { summarizeCallsByModel, usageSummary } from "@/lib/ai/routing/ledger";
 import {
   buildBillingConsoleUrl,
-  DEFAULT_BILLING_ACCOUNT_ID,
   getVertexCloudBillingStatus,
+  missingBillingExportEnvVars,
 } from "@/lib/billing/vertex-cloud-usage";
 
 export async function GET() {
@@ -33,7 +33,10 @@ export async function GET() {
                 reachable: false,
                 source: "app_token_logs",
                 projectId: process.env.GOOGLE_VERTEX_PROJECT_ID?.trim() || null,
-                billingAccountId: DEFAULT_BILLING_ACCOUNT_ID,
+                billingAccountId:
+                  process.env.GOOGLE_CLOUD_BILLING_ACCOUNT_ID?.trim() || null,
+                budgetAlertConfigured: null,
+                exportVarsMissing: missingBillingExportEnvVars(),
                 currency: "USD",
                 monthlyCreditLimitUsd: null,
                 mtdGrossCostUsd: null,
@@ -44,7 +47,7 @@ export async function GET() {
                 missingCode: "timeout",
                 missingDetail: null,
                 billingConsoleUrl: buildBillingConsoleUrl(
-                  DEFAULT_BILLING_ACCOUNT_ID
+                  process.env.GOOGLE_CLOUD_BILLING_ACCOUNT_ID?.trim() || null
                 ),
                 setupActionUrl:
                   "https://console.cloud.google.com/flows/enableapi?apiid=cloudbilling.googleapis.com,billingbudgets.googleapis.com,bigquery.googleapis.com",

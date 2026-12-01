@@ -1,9 +1,13 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/app/(auth)/auth";
 import { clearLiveCapabilityManifestCache } from "@/lib/ai/capability-manifest";
+import { isMacModelBridgeOnline } from "@/lib/ai/catalog/availability";
 import { isCopilotTokenConfigured } from "@/lib/ai/copilot-vm-model";
 import { vertexEnabled } from "@/lib/ai/routing/catalog";
-import { getVertexCloudBillingStatus } from "@/lib/billing/vertex-cloud-usage";
+import {
+  buildBudgetAlertUrl,
+  getVertexCloudBillingStatus,
+} from "@/lib/billing/vertex-cloud-usage";
 import { isCloudComputerConfigured } from "@/lib/cloud-computer/client";
 import {
   GITHUB_VAULT_SECRET_NAME,
@@ -19,20 +23,26 @@ import {
   probeGoogleWorkspaceApiHealth,
 } from "@/lib/connectors/google-health";
 import { hasStoredGoogleConnection } from "@/lib/connectors/google-vault-auth";
+import { isRoutinesEnabled } from "@/lib/cron/routine-presets";
 import { isGoogleSignInConfigured } from "@/lib/google-owner";
 import { isMacBridgeConfigured } from "@/lib/mac-bridge/client";
 import { pingRedis } from "@/lib/ratelimit";
 import {
+  buildSetupHub,
   clearSetupProbesCache,
   resolveSetupStatusWithLiveEnv,
   type SetupChecklistItem,
   type SetupStatusPayload,
 } from "@/lib/setup-status";
+import { isTelegramWebhookEnabled } from "@/lib/telegram-hardened";
 import {
   createPostgresVaultStore,
   isVaultConfigured,
 } from "@/lib/vault/secret-vault";
-import { VOICE_VAULT_SECRET_NAMES } from "@/lib/voice/voice-service";
+import {
+  isVoiceEnabled,
+  VOICE_VAULT_SECRET_NAMES,
+} from "@/lib/voice/voice-service";
 
 export type { SetupChecklistItem } from "@/lib/setup-status";
 
@@ -174,10 +184,10 @@ export async function GET(request: Request) {
           label: "Google Cloud Billing telemetry (Vertex)",
           summary: gcpBilling?.reachable
             ? gcpBilling.creditsRemainingUsd !== null
-              ? `Canlı Google Cloud fatura akışı aktif — bu ay $${(gcpBilling.mtdCreditsUsedUsd ?? gcpBilling.mtdGrossCostUsd ?? 0).toFixed(2)} kullanıldı, $${gcpBilling.creditsRemainingUsd.toFixed(2)} bütçe kaldı (1 saat önbellekli).`
-              : `Canlı Google Cloud fatura akışı aktif — bu ay $${(gcpBilling.mtdGrossCostUsd ?? gcpBilling.mtdCreditsUsedUsd ?? 0).toFixed(2)} kullanım kaydedildi (1 saat önbellekli).`
+              ? `Live Google Cloud billing — $${(gcpBilling.mtdCreditsUsedUsd ?? gcpBilling.mtdGrossCostUsd ?? 0).toFixed(2)} used this month, $${gcpBilling.creditsRemainingUsd.toFixed(2)} left in the budget (cached 1 hour).`
+              : `Live Google Cloud billing — $${(gcpBilling.mtdGrossCostUsd ?? gcpBilling.mtdCreditsUsedUsd ?? 0).toFixed(2)} recorded this month (cached 1 hour).`
             : (gcpBilling?.missingReason ??
-              "Canlı Vertex fatura verisi için Cloud Billing + BigQuery Billing Export ve 'roles/billing.viewer' yetkisini açın; gerçek maliyet Google Cloud Billing üzerinde takip edilir."),
+              "Turn on Cloud Billing + BigQuery billing export and the Billing Viewer role to see live Google Cloud spend."),
           status: gcpBilling?.reachable ? "ready" : "action_needed",
           actionKind: "external_link",
           externalUrl:
@@ -385,7 +395,44 @@ export async function GET(request: Request) {
         },
       ];
 
+      const sections = buildSetupHub({
+        hasEnv: (name) => Boolean(process.env[name]?.trim()),
+        vertexReady,
+        copilotReady: copilotFallbackReady,
+        cloudComputerReady,
+        macModelBridgeOnline: isMacModelBridgeOnline(),
+        macLegacyBridgeReady: macBridgeReady,
+        redisReachable: redisReady,
+        vaultReady: dbReady && vaultReady,
+        voiceReady: isVoiceEnabled() && geminiReady,
+        routinesEnabled: isRoutinesEnabled(),
+        telegramReady: isTelegramWebhookEnabled(),
+        googleSignInReady,
+        googleConnected,
+        googleDisabledServices: googleServiceDisabled?.disabledServices ?? [],
+        googleEnableApiUrl: googleServiceDisabled?.enableApiUrl ?? null,
+        githubConnected,
+        githubOAuthReady,
+        billing: gcpBilling
+          ? {
+              reachable: gcpBilling.reachable,
+              spentUsd:
+                gcpBilling.mtdCreditsUsedUsd ??
+                gcpBilling.mtdGrossCostUsd ??
+                null,
+              leftUsd: gcpBilling.creditsRemainingUsd,
+              currency: gcpBilling.currency,
+              consoleUrl: gcpBilling.billingConsoleUrl,
+              budgetAlertConfigured: gcpBilling.budgetAlertConfigured,
+              budgetAlertUrl: buildBudgetAlertUrl(gcpBilling.billingAccountId),
+              exportVarsMissing: gcpBilling.exportVarsMissing,
+              howToConnectUrl: gcpBilling.setupActionUrl,
+            }
+          : null,
+      });
+
       return {
+        sections,
         items,
         googleConnected,
         githubConnected,

@@ -6,7 +6,23 @@ import {
 import type { CloudBillingMissingCode } from "@/lib/ui-copy";
 
 export const VERTEX_BILLING_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
-export const DEFAULT_BILLING_ACCOUNT_ID = "0140A2-72DEB2-62EDCD";
+/** The two billing-export variables the owner sets (names only). */
+export const BILLING_EXPORT_ENV_VARS = [
+  "GOOGLE_CLOUD_BILLING_ACCOUNT_ID",
+  "GOOGLE_BIGQUERY_BILLING_TABLE",
+] as const;
+
+export function missingBillingExportEnvVars(): string[] {
+  return BILLING_EXPORT_ENV_VARS.filter((name) => !process.env[name]?.trim());
+}
+
+/** Google Cloud page where the owner creates a budget alert (email only). */
+export function buildBudgetAlertUrl(billingAccountId?: string | null): string {
+  const clean = billingAccountId?.trim();
+  return clean
+    ? `https://console.cloud.google.com/billing/${encodeURIComponent(clean)}/budgets`
+    : "https://console.cloud.google.com/billing/budgets";
+}
 
 export function buildBillingConsoleUrl(
   billingAccountId?: string | null
@@ -20,7 +36,7 @@ export function buildBillingConsoleUrl(
 /**
  * Reference Vertex list rates (USD per 1M tokens) used ONLY for informational
  * finance table estimates when BigQuery line-item export is not yet enabled.
- * Actual billing & alerts live in Google Cloud (`0140A2-72DEB2-62EDCD`).
+ * Actual billing & alerts live in Google Cloud Billing.
  */
 const REFERENCE_RATES_PER_1M_USD: Record<
   string,
@@ -50,8 +66,15 @@ export type VertexCloudBillingStatus = {
   reachable: boolean;
   source: "gcp_bigquery_and_budgets" | "gcp_budgets_only" | "app_token_logs";
   projectId: string | null;
-  billingAccountId: string;
+  billingAccountId: string | null;
   currency: string;
+  /**
+   * Whether a Google Cloud budget (an email alert — never a cap) exists on
+   * the billing account. null when the Budgets API could not be read.
+   */
+  budgetAlertConfigured: boolean | null;
+  /** Billing-export env var names that are not set (names only). */
+  exportVarsMissing: string[];
   /** Real monthly budget amount from GCP Budgets API ONLY when live BigQuery billing export is also connected; otherwise null (never an invented cap). */
   monthlyCreditLimitUsd: number | null;
   /** Real MTD gross cost before credits (null when BigQuery billing export isn't reachable). */
@@ -105,8 +128,10 @@ function buildEnableBillingApisUrl(projectId: string | null): string {
   return projectId ? `${base}&project=${encodeURIComponent(projectId)}` : base;
 }
 
-function buildBillingExportConsoleUrl(billingAccountId: string): string {
-  return `https://console.cloud.google.com/billing/${encodeURIComponent(billingAccountId)}/export`;
+function buildBillingExportConsoleUrl(billingAccountId: string | null): string {
+  return billingAccountId
+    ? `https://console.cloud.google.com/billing/${encodeURIComponent(billingAccountId)}/export`
+    : "https://console.cloud.google.com/billing/export";
 }
 
 function classifyGoogleApiError(
@@ -114,7 +139,7 @@ function classifyGoogleApiError(
   bodyText: string,
   apiLabel: string,
   projectId: string | null,
-  billingAccountId: string
+  billingAccountId: string | null
 ): {
   reason: string;
   missingCode: CloudBillingMissingCode;
@@ -138,10 +163,12 @@ function classifyGoogleApiError(
   }
   if (status === 403 || status === 401) {
     return {
-      reason: `Vertex WIF servis hesabında '${apiLabel}' okuma yetkisi eksik (faturalandırma hesabı ${billingAccountId} üzerinde 'roles/billing.viewer' izni gerekli).`,
+      reason: `Vertex WIF servis hesabında '${apiLabel}' okuma yetkisi eksik (faturalandırma hesabında 'roles/billing.viewer' izni gerekli).`,
       missingCode: "billing_permission_denied",
       missingDetail: apiLabel,
-      actionUrl: `https://console.cloud.google.com/billing/${encodeURIComponent(billingAccountId)}/manage`,
+      actionUrl: billingAccountId
+        ? `https://console.cloud.google.com/billing/${encodeURIComponent(billingAccountId)}/manage`
+        : "https://console.cloud.google.com/billing",
       actionLabel: "Grant Billing Viewer",
     };
   }
@@ -158,6 +185,7 @@ async function discoverAndQueryBigQueryBillingExport(opts: {
   projectId: string;
   accessToken: string;
   fetchImpl: typeof fetch;
+  billingAccountId: string | null;
 }): Promise<
   | {
       ok: true;
@@ -193,7 +221,7 @@ async function discoverAndQueryBigQueryBillingExport(opts: {
         txt,
         "BigQuery API (bigquery.googleapis.com)",
         opts.projectId,
-        DEFAULT_BILLING_ACCOUNT_ID
+        opts.billingAccountId
       );
       return {
         ok: false,
@@ -249,7 +277,7 @@ async function discoverAndQueryBigQueryBillingExport(opts: {
         "Cloud Billing -> BigQuery standart maliyet dışa aktarımı (gcp_billing_export_v1) henüz bu projede etkinleştirilmemiş.",
       missingCode: "bigquery_export_missing",
       missingDetail: null,
-      actionUrl: buildBillingExportConsoleUrl(DEFAULT_BILLING_ACCOUNT_ID),
+      actionUrl: buildBillingExportConsoleUrl(opts.billingAccountId),
       actionLabel: "Enable Billing Export",
     };
   }
@@ -302,7 +330,7 @@ async function discoverAndQueryBigQueryBillingExport(opts: {
       txt,
       "BigQuery Billing Export sorgusu (roles/bigquery.jobUser + roles/bigquery.dataViewer)",
       opts.projectId,
-      DEFAULT_BILLING_ACCOUNT_ID
+      opts.billingAccountId
     );
     return {
       ok: false,
@@ -345,8 +373,8 @@ export async function getVertexCloudBillingStatus(opts?: {
   const projectId =
     opts?.projectId !== undefined ? opts.projectId : getVertexProjectId();
   const configuredBillingAccount =
-    process.env.GOOGLE_CLOUD_BILLING_ACCOUNT_ID?.trim() ||
-    DEFAULT_BILLING_ACCOUNT_ID;
+    process.env.GOOGLE_CLOUD_BILLING_ACCOUNT_ID?.trim() || null;
+  const exportVarsMissing = missingBillingExportEnvVars();
   const cacheKey = `${projectId ?? "none"}:${configuredBillingAccount}`;
 
   if (
@@ -366,6 +394,8 @@ export async function getVertexCloudBillingStatus(opts?: {
       source: "app_token_logs",
       projectId,
       billingAccountId: configuredBillingAccount,
+      budgetAlertConfigured: null,
+      exportVarsMissing,
       currency: "USD",
       monthlyCreditLimitUsd: null,
       mtdGrossCostUsd: null,
@@ -393,6 +423,8 @@ export async function getVertexCloudBillingStatus(opts?: {
       source: "app_token_logs",
       projectId,
       billingAccountId: configuredBillingAccount,
+      budgetAlertConfigured: null,
+      exportVarsMissing,
       currency: "USD",
       monthlyCreditLimitUsd: null,
       mtdGrossCostUsd: null,
@@ -410,7 +442,7 @@ export async function getVertexCloudBillingStatus(opts?: {
   }
 
   // 1. Read-only Cloud Billing project association check
-  let billingAccountId = configuredBillingAccount;
+  let billingAccountId: string | null = configuredBillingAccount;
   let billingMissingReason: string | null = null;
   let billingMissingCode: CloudBillingMissingCode | null = null;
   let billingMissingDetail: string | null = null;
@@ -465,8 +497,12 @@ export async function getVertexCloudBillingStatus(opts?: {
   let parsedBudgetLimitUsd: number | null = null;
   let currency = "USD";
   let budgetsReachable = false;
+  let budgetAlertConfigured: boolean | null = null;
 
   try {
+    if (!billingAccountId) {
+      throw new Error("billing account unknown");
+    }
     const budRes = await fetchFn(
       `https://billingbudgets.googleapis.com/v1/billingAccounts/${encodeURIComponent(billingAccountId)}/budgets?pageSize=10`,
       {
@@ -488,6 +524,7 @@ export async function getVertexCloudBillingStatus(opts?: {
           };
         }>;
       };
+      budgetAlertConfigured = (budJson.budgets?.length ?? 0) > 0;
       const firstSpecified = budJson.budgets?.find(
         (b) => b.amount?.specifiedAmount
       )?.amount?.specifiedAmount;
@@ -525,6 +562,7 @@ export async function getVertexCloudBillingStatus(opts?: {
       projectId,
       accessToken,
       fetchImpl: fetchFn,
+      billingAccountId,
     });
   } catch {
     bqResult = {
@@ -557,6 +595,8 @@ export async function getVertexCloudBillingStatus(opts?: {
       source: "gcp_bigquery_and_budgets",
       projectId,
       billingAccountId,
+      budgetAlertConfigured,
+      exportVarsMissing,
       currency: bqResult.currency || currency,
       monthlyCreditLimitUsd: parsedBudgetLimitUsd,
       mtdGrossCostUsd: Math.round(bqResult.grossCostUsd * 10_000) / 10_000,
@@ -576,6 +616,8 @@ export async function getVertexCloudBillingStatus(opts?: {
       source: budgetsReachable ? "gcp_budgets_only" : "app_token_logs",
       projectId,
       billingAccountId,
+      budgetAlertConfigured,
+      exportVarsMissing,
       currency,
       monthlyCreditLimitUsd: null,
       mtdGrossCostUsd: null,
