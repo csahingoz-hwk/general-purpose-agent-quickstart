@@ -1,4 +1,5 @@
 import { containsRestrictedWorkData } from "@/lib/connectors/google-workspace";
+import { classWarnings } from "./action-class-table";
 import {
   type ActionClass,
   type ClassifiedAction,
@@ -101,29 +102,7 @@ function warningsFor(
   untrustedSources: readonly string[],
   suspicious: boolean
 ): ApprovalWarning[] {
-  const out: ApprovalWarning[] = [];
-  if (actionClass === "destructive" || actionClass === "purchase") {
-    out.push({ code: "irreversible" });
-  }
-  if (actionClass === "send") {
-    out.push({ code: "shares_outside" });
-  }
-  if (actionClass === "purchase") {
-    out.push({ code: "spends_money" });
-  }
-  if (actionClass === "credential") {
-    out.push({ code: "stores_credential" });
-  }
-  if (actionClass === "install") {
-    out.push({ code: "installs_software" });
-  }
-  for (const source of untrustedSources) {
-    out.push({ code: "untrusted_source", source });
-  }
-  if (suspicious) {
-    out.push({ code: "suspicious_instructions" });
-  }
-  return out;
+  return classWarnings(actionClass, untrustedSources, suspicious);
 }
 
 function matchingRules(

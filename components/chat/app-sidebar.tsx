@@ -4,6 +4,7 @@ import {
   BookOpenIcon,
   PanelLeftIcon,
   PenSquareIcon,
+  ShieldCheckIcon,
   XIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -11,7 +12,7 @@ import { useRouter } from "next/navigation";
 import type { User } from "next-auth";
 import { useState } from "react";
 import { toast } from "sonner";
-import { useSWRConfig } from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { unstable_serialize } from "swr/infinite";
 import {
   getChatHistoryPaginationKey,
@@ -33,6 +34,8 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { useUiLocale } from "@/hooks/use-ui-locale";
+import { fillCopy } from "@/lib/ui-copy";
+import { fetcher } from "@/lib/utils";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -50,6 +53,15 @@ export function AppSidebar({ user }: { user: User | undefined }) {
   const { setOpenMobile, toggleSidebar } = useSidebar();
   const { mutate } = useSWRConfig();
   const [showDeleteAllDialog, setShowDeleteAllDialog] = useState(false);
+  // Phase 4: pending approvals from every surface, linking to the inbox.
+  const { data: approvalCount } = useSWR<{ pendingCount?: number }>(
+    user
+      ? `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/api/approvals?count=1`
+      : null,
+    fetcher,
+    { refreshInterval: 30_000 }
+  );
+  const pendingApprovals = approvalCount?.pendingCount ?? 0;
 
   const handleDeleteAll = () => {
     setShowDeleteAllDialog(false);
@@ -113,6 +125,37 @@ export function AppSidebar({ user }: { user: User | undefined }) {
                       <span>{copy.newChat}</span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
+                  {user && (
+                    <SidebarMenuItem>
+                      <SidebarMenuButton
+                        aria-label={
+                          pendingApprovals > 0
+                            ? fillCopy(copy.approvalsNavBadge, {
+                                count: pendingApprovals,
+                              })
+                            : copy.approvalsNavLabel
+                        }
+                        className="h-auto min-h-[52px] rounded-none px-5 text-[16px] text-foreground hover:bg-foreground/5 group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:min-h-8! group-data-[collapsible=icon]:rounded-lg group-data-[collapsible=icon]:px-2!"
+                        data-testid="sidebar-approvals-link"
+                        onClick={() => {
+                          setOpenMobile(false);
+                          router.push("/approvals");
+                        }}
+                        tooltip={copy.approvalsNavLabel}
+                      >
+                        <ShieldCheckIcon className="size-4" />
+                        <span>{copy.approvalsNavLabel}</span>
+                        {pendingApprovals > 0 ? (
+                          <span
+                            className="ml-auto inline-flex min-w-6 items-center justify-center rounded-full bg-primary px-1.5 py-0.5 font-semibold text-[12px] text-primary-foreground tabular-nums group-data-[collapsible=icon]:absolute group-data-[collapsible=icon]:-top-1 group-data-[collapsible=icon]:-right-1 group-data-[collapsible=icon]:min-w-4 group-data-[collapsible=icon]:px-1 group-data-[collapsible=icon]:text-[10px]"
+                            data-testid="sidebar-approvals-badge"
+                          >
+                            {pendingApprovals}
+                          </span>
+                        ) : null}
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  )}
                   {user && (
                     <SidebarMenuItem>
                       <SidebarMenuButton

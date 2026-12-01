@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import useSWR from "swr";
+import { ApprovalsInbox } from "@/components/approvals/approvals-inbox";
 import { SubpageHeader } from "@/components/chat/subpage-header";
 import { toast } from "@/components/chat/toast";
 import { useUiLocale } from "@/hooks/use-ui-locale";
@@ -261,6 +262,8 @@ export default function TasksPage() {
         {error ? (
           <p className="text-red-600 text-sm">{copy.tasksLoadFailed}</p>
         ) : null}
+        {/* Phase 4: one inbox for every pending approval (all surfaces). */}
+        <ApprovalsInbox />
         <Section
           all={all}
           busyId={busyId}

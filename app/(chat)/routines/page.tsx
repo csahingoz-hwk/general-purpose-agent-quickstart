@@ -83,7 +83,7 @@ type VaultItem = {
 };
 
 type VaultResponse = {
-  status: "ready" | "key_missing" | "setup_required";
+  status: "ready" | "key_missing" | "not_configured" | "setup_required";
   secrets: VaultItem[];
 };
 

@@ -1,5 +1,6 @@
 "use client";
 import type { UseChatHelpers } from "@ai-sdk/react";
+import { useChatApprovalRows } from "@/components/approvals/use-chat-approvals";
 import { getCatalogEntry } from "@/lib/ai/catalog";
 import { isRedundantVisualCloudErrorPart } from "@/lib/ai/conversation-state";
 import { getModelDisplayName } from "@/lib/ai/models";
@@ -95,6 +96,18 @@ const PurePreviewMessage = ({
   );
 
   useDataStream();
+
+  // Phase 4: cards waiting here are `Approval` rows too (inbox, Telegram).
+  const hasWaitingCard =
+    message.role === "assistant" &&
+    message.parts.some(
+      (p) =>
+        "state" in p && (p as { state?: string }).state === "approval-requested"
+    );
+  const approvalRowFor = useChatApprovalRows(
+    chatId,
+    hasWaitingCard && !isReadonly
+  );
 
   const { variant } = useMascotPreference();
   const copy = getCopy(locale);
@@ -559,6 +572,10 @@ const PurePreviewMessage = ({
           : undefined;
 
       const isDraftApprovalTool =
+        toolName === "gmailSendMessage" ||
+        toolName === "calendarSendInvite" ||
+        toolName === "githubSubmitReview" ||
+        toolName === "driveTrashFile" ||
         toolName === "gmailCreateDraft" ||
         toolName === "driveCreateDraftDoc" ||
         toolName === "calendarCreateDraftEvent" ||
@@ -568,6 +585,8 @@ const PurePreviewMessage = ({
         output &&
         typeof output === "object" &&
         ((output as { status?: string }).status === "blocked_by_owner_rule" ||
+          (output as { status?: string }).status === "blocked_by_policy" ||
+          (output as { status?: string }).status === "approval_required" ||
           (output as { status?: string }).status === "interrupted_on_restart");
 
       if (
@@ -587,12 +606,19 @@ const PurePreviewMessage = ({
           githubCreateDraftReview: cardCopy.titleGithubDraft,
           generateVideoClip: cardCopy.titleVideoClip,
           scheduleTask: cardCopy.titleScheduleTask,
+          gmailSendMessage: cardCopy.approvalTitle_gmailSendMessage,
+          calendarSendInvite: cardCopy.approvalTitle_calendarSendInvite,
+          githubSubmitReview: cardCopy.approvalTitle_githubSubmitReview,
+          driveTrashFile: cardCopy.approvalTitle_driveTrashFile,
+          cloudExec: cardCopy.approvalTitle_cloudExec,
+          macExec: cardCopy.approvalTitle_macExec,
         };
         return (
           <ApprovalCard
             addToolApprovalResponse={addToolApprovalResponse}
             approvalId={approval?.id}
             approvalReason={approval?.reason}
+            approvalRow={approvalRowFor(toolCallId)}
             approved={approval?.approved}
             input={input}
             isReadonly={isReadonly}

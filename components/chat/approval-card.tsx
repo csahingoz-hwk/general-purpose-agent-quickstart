@@ -9,17 +9,33 @@ import {
   FileTextIcon,
   FilmIcon,
   GitPullRequestIcon,
+  KeyRoundIcon,
   MailIcon,
   PencilIcon,
   ShieldAlertIcon,
+  TerminalIcon,
+  Trash2Icon,
   XCircleIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSWRConfig } from "swr";
+import {
+  ApprovalFields,
+  ApprovalWarnings,
+  DigestChip,
+  HardFloorNote,
+} from "@/components/approvals/approval-details";
 import { toast } from "@/components/chat/toast";
+import {
+  type ActionClass,
+  type ClassWarning,
+  classWarnings,
+  displayClassForTool,
+  HARD_FLOOR_CLASSES,
+} from "@/lib/safety/action-class-table";
 import type { RiskLevel } from "@/lib/safety/action-review";
 import type { ChatMessage } from "@/lib/types";
-import { getCopy, type UiCopy, type UiLocale } from "@/lib/ui-copy";
+import { fillCopy, getCopy, type UiCopy, type UiLocale } from "@/lib/ui-copy";
 import { cn } from "@/lib/utils";
 
 const RISK_STYLES: Record<RiskLevel, string> = {
@@ -131,6 +147,12 @@ function humanizeKey(key: string, locale: UiLocale): string {
   return spaced ? spaced.charAt(0).toUpperCase() + spaced.slice(1) : key;
 }
 
+function copyStatus(copy: UiCopy, status: string): string {
+  const key = `approvalStatus_${status}` as keyof UiCopy;
+  const value = copy[key];
+  return typeof value === "string" ? value : status;
+}
+
 const SIMPLE_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export type DraftInputPatch = {
@@ -139,8 +161,26 @@ export type DraftInputPatch = {
   body: string;
 };
 
+/** The `Approval` row behind a chat card (same decision as the inbox). */
+export type ChatApprovalRowView = {
+  id: string;
+  status: string;
+  actionDigest: string;
+  actionClass: ActionClass;
+  decidedVia: string | null;
+  preview: {
+    fields: { key: string; value: string }[];
+    warnings: ClassWarning[];
+    hardFloor: boolean;
+    canAlwaysAllow: boolean;
+    untrustedSources: string[];
+  };
+};
+
 export type ApprovalCardProps = {
   addToolApprovalResponse: UseChatHelpers<ChatMessage>["addToolApprovalResponse"];
+  /** Phase 4: the server's `Approval` row for this card, when loaded. */
+  approvalRow?: ChatApprovalRowView | null;
   approvalId?: string;
   approvalReason?: string;
   approved?: boolean;
@@ -157,6 +197,24 @@ export type ApprovalCardProps = {
 };
 
 function ToolIcon({ toolName }: { toolName: string }) {
+  if (toolName === "gmailSendMessage") {
+    return <MailIcon className="size-4 shrink-0 text-primary" />;
+  }
+  if (toolName === "calendarSendInvite") {
+    return <CalendarIcon className="size-4 shrink-0 text-primary" />;
+  }
+  if (toolName === "githubSubmitReview") {
+    return <GitPullRequestIcon className="size-4 shrink-0 text-primary" />;
+  }
+  if (toolName === "driveTrashFile") {
+    return <Trash2Icon className="size-4 shrink-0 text-destructive" />;
+  }
+  if (toolName === "vaultStoreSiteLogin") {
+    return <KeyRoundIcon className="size-4 shrink-0 text-primary" />;
+  }
+  if (toolName === "cloudExec" || toolName === "macExec") {
+    return <TerminalIcon className="size-4 shrink-0 text-primary" />;
+  }
   if (toolName === "gmailCreateDraft") {
     return <MailIcon className="size-4 shrink-0 text-primary" />;
   }
@@ -224,16 +282,9 @@ function resolveBadge(
   };
 }
 
-const SAVE_CTA_TOOLS = new Set([
-  "gmailCreateDraft",
-  "calendarCreateDraftEvent",
-  "driveCreateDraftDoc",
-  "githubCreateDraftReview",
-  "scheduleTask",
-]);
-
 export function ApprovalCard({
   addToolApprovalResponse,
+  approvalRow = null,
   approvalId,
   approvalReason,
   approved,
@@ -285,13 +336,57 @@ export function ApprovalCard({
   const isCompleted = state === "output-available";
   const outputStatus = asString(outputRec.status);
   const isBlockedBoundary = outputStatus === "blocked_data_boundary";
-  const isBlockedByRule = outputStatus === "blocked_by_owner_rule";
+  const isBlockedByRule =
+    outputStatus === "blocked_by_owner_rule" ||
+    outputStatus === "blocked_by_policy" ||
+    outputStatus === "approval_required";
   const isInterruptedRestart = outputStatus === "interrupted_on_restart";
   const isActionError =
     outputStatus === "error" || outputStatus === "connector_error";
 
   const badge = resolveBadge(toolName, riskLevel, copy);
-  const primaryLabel = SAVE_CTA_TOOLS.has(toolName) ? copy.save : copy.approve;
+  // §6.3: the three buttons are Allow once, Always allow, Deny.
+  const primaryLabel = copy.approvalAllowOnce;
+  const actionClass: ActionClass =
+    approvalRow?.actionClass ?? displayClassForTool(toolName);
+  const hardFloor =
+    approvalRow?.preview.hardFloor ?? HARD_FLOOR_CLASSES.has(actionClass);
+  const warnings: ClassWarning[] =
+    approvalRow?.preview.warnings ?? classWarnings(actionClass);
+  const canAlwaysAllow = approvalRow
+    ? approvalRow.preview.canAlwaysAllow && !hardFloor
+    : !hardFloor;
+  const rowDecidedElsewhere =
+    approvalRow && approvalRow.status !== "pending" ? approvalRow.status : null;
+
+  // First answer wins across surfaces: when the row was already answered in
+  // the inbox or on Telegram, the card follows that answer once.
+  const syncedRef = useRef(false);
+  useEffect(() => {
+    if (
+      syncedRef.current ||
+      !approvalId ||
+      state !== "approval-requested" ||
+      !rowDecidedElsewhere ||
+      isReadonly
+    ) {
+      return;
+    }
+    syncedRef.current = true;
+    addToolApprovalResponse({
+      id: approvalId,
+      approved: rowDecidedElsewhere === "approved",
+      ...(rowDecidedElsewhere === "approved"
+        ? {}
+        : { reason: `Answered elsewhere: ${rowDecidedElsewhere}` }),
+    });
+  }, [
+    addToolApprovalResponse,
+    approvalId,
+    isReadonly,
+    rowDecidedElsewhere,
+    state,
+  ]);
 
   function handleSaveOrApprove() {
     if (!approvalId) {
@@ -346,37 +441,39 @@ export function ApprovalCard({
     });
   }
 
-  async function handlePersistRule(decision: "always_allow" | "never_allow") {
-    if (!approvalId || ruleBusy) {
+  /** "Always allow": save an Allow automatically rule, then allow once. */
+  async function handleAlwaysAllow() {
+    if (!approvalId || ruleBusy || !canAlwaysAllow) {
       return;
     }
     setRuleBusy(true);
     try {
-      await fetch(`${basePath}/api/settings/approvals`, {
+      const res = await fetch(`${basePath}/api/settings/approvals`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ toolName, decision }),
+        body: JSON.stringify({ toolName, decision: "allow_automatically" }),
       }).catch(() => null);
       mutate(`${basePath}/api/settings/approvals`);
-      if (decision === "always_allow") {
-        handleSaveOrApprove();
-      } else {
-        setIsEditing(false);
-        addToolApprovalResponse({
-          id: approvalId,
-          approved: false,
-          reason: "Blocked by owner Never allow rule",
+      if (!res?.ok) {
+        const body = (await res?.json().catch(() => null)) as {
+          code?: string;
+        } | null;
+        toast({
+          type: "error",
+          description:
+            body?.code === "rule_limit"
+              ? copy.rulesLimitReached
+              : copy.rulesHardFloorRejected,
         });
+        return;
       }
-    } finally {
-      setRuleBusy(false);
       toast({
         type: "success",
-        description:
-          decision === "always_allow"
-            ? `${toolName}: ${copy.alwaysAllow}`
-            : `${toolName}: ${copy.neverAllow}`,
+        description: `${title}: ${copy.approvalAlwaysAllow}`,
       });
+      handleSaveOrApprove();
+    } finally {
+      setRuleBusy(false);
     }
   }
 
@@ -616,8 +713,21 @@ export function ApprovalCard({
       );
     }
 
+    if (approvalRow && approvalRow.preview.fields.length > 0) {
+      return (
+        <ApprovalFields
+          copy={copy}
+          fields={approvalRow.preview.fields}
+          locale={locale}
+        />
+      );
+    }
     const entries = Object.entries(inputRec).filter(
-      ([, v]) => v !== undefined && v !== null && asString(v).trim() !== ""
+      ([k, v]) =>
+        v !== undefined &&
+        v !== null &&
+        asString(v).trim() !== "" &&
+        !/pass(?:word)?|secret|token/i.test(k)
     );
     if (entries.length === 0) {
       return null;
@@ -676,7 +786,22 @@ export function ApprovalCard({
 
       {renderHumanPreview()}
 
-      {isPending && !isReadonly && approvalId && (
+      {(isPending || rowDecidedElsewhere) && (
+        <ApprovalWarnings copy={copy} warnings={warnings} />
+      )}
+
+      {rowDecidedElsewhere && state === "approval-requested" && (
+        <p
+          className="mt-3 rounded-xl bg-muted/40 px-3 py-2 text-[13px] text-muted-foreground"
+          data-testid="approval-decided-elsewhere"
+        >
+          {fillCopy(copy.approvalDecidedElsewhere, {
+            status: copyStatus(copy, rowDecidedElsewhere),
+          })}
+        </p>
+      )}
+
+      {isPending && !isReadonly && approvalId && !rowDecidedElsewhere && (
         <div className="mt-4 space-y-2.5 border-[color:var(--hairline)] border-t pt-3">
           <div className="flex flex-wrap items-center justify-between gap-1.5">
             {isEmailDraft ? (
@@ -705,7 +830,7 @@ export function ApprovalCard({
               <span />
             )}
 
-            <div className="ml-auto flex items-center gap-1.5">
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
               <button
                 className="inline-flex min-h-11 items-center justify-center rounded-full border border-[color:var(--hairline)] bg-background px-3.5 font-medium text-[13px] text-foreground transition-colors hover:bg-muted motion-reduce:transition-none"
                 data-testid="approval-deny-button"
@@ -719,8 +844,19 @@ export function ApprovalCard({
                 }}
                 type="button"
               >
-                {copy.cancel}
+                {copy.approvalDeny}
               </button>
+              {canAlwaysAllow ? (
+                <button
+                  className="inline-flex min-h-11 items-center justify-center rounded-full border border-[color:var(--hairline)] bg-muted/40 px-3.5 font-medium text-[13px] text-foreground transition-colors hover:bg-muted disabled:opacity-50 motion-reduce:transition-none"
+                  data-testid="approval-always-allow-button"
+                  disabled={ruleBusy}
+                  onClick={handleAlwaysAllow}
+                  type="button"
+                >
+                  {copy.approvalAlwaysAllow}
+                </button>
+              ) : null}
               <button
                 className="inline-flex min-h-11 items-center justify-center rounded-full bg-primary px-4 font-medium text-[13px] text-primary-foreground transition-colors hover:bg-primary/90 motion-reduce:transition-none"
                 data-testid="approval-allow-button"
@@ -732,25 +868,9 @@ export function ApprovalCard({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-1.5">
-            <button
-              className="inline-flex min-h-9 items-center justify-center rounded-full border border-[color:var(--hairline)] bg-muted/40 px-3 font-medium text-[12px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
-              data-testid="approval-always-allow-button"
-              disabled={ruleBusy}
-              onClick={() => handlePersistRule("always_allow")}
-              type="button"
-            >
-              {copy.alwaysAllow}
-            </button>
-            <button
-              className="inline-flex min-h-9 items-center justify-center rounded-full border border-[color:var(--hairline)] bg-muted/40 px-3 font-medium text-[12px] text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
-              data-testid="approval-never-allow-button"
-              disabled={ruleBusy}
-              onClick={() => handlePersistRule("never_allow")}
-              type="button"
-            >
-              {copy.neverAllow}
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <DigestChip copy={copy} digest={approvalRow?.actionDigest ?? ""} />
+            {hardFloor ? <HardFloorNote copy={copy} /> : null}
           </div>
         </div>
       )}

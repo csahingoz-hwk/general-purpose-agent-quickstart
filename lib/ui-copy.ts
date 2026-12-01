@@ -966,6 +966,18 @@ const en = {
   rulesHardFloorRejected:
     "Sends, deletions, purchases, installs and stored logins always ask.",
   rulesLimitReached: "You can have at most 20 rules of each kind.",
+  approvalTitle_gmailSendMessage: "Send this email",
+  approvalTitle_calendarSendInvite: "Send this invitation",
+  approvalTitle_githubSubmitReview: "Publish this review",
+  approvalTitle_driveTrashFile: "Delete this Drive file",
+  approvalTitle_vaultStoreSiteLogin: "Store this login",
+  approvalTitle_cloudExec: "Run this command",
+  approvalTitle_macExec: "Run this command on the Mac mini",
+  approvalTitle_generic: "Approve this action",
+  approvalsEditHeading: "Change before approving",
+  approvalsEditNotAllowed: "This can't be edited here.",
+  approvalsShortDigest: "Code {digest}",
+  taskApprovalEdited: "You changed the action — it needs a new approval.",
 } as const;
 
 type Widen<T> = T extends string
@@ -1942,6 +1954,18 @@ const tr: UiCopy = {
   rulesHardFloorRejected:
     "Gönderme, silme, satın alma, kurulum ve giriş bilgisi kaydetme her zaman sorulur.",
   rulesLimitReached: "Her türden en fazla 20 kural olabilir.",
+  approvalTitle_gmailSendMessage: "Bu e-postayı gönder",
+  approvalTitle_calendarSendInvite: "Bu daveti gönder",
+  approvalTitle_githubSubmitReview: "Bu incelemeyi yayınla",
+  approvalTitle_driveTrashFile: "Bu Drive dosyasını sil",
+  approvalTitle_vaultStoreSiteLogin: "Bu giriş bilgisini kaydet",
+  approvalTitle_cloudExec: "Bu komutu çalıştır",
+  approvalTitle_macExec: "Bu komutu Mac mini'de çalıştır",
+  approvalTitle_generic: "Bu işlemi onayla",
+  approvalsEditHeading: "Onaylamadan önce değiştir",
+  approvalsEditNotAllowed: "Bu burada düzenlenemez.",
+  approvalsShortDigest: "Kod {digest}",
+  taskApprovalEdited: "İşlemi değiştirdin — yeniden onay gerekiyor.",
 };
 
 export const uiCopy: { readonly en: UiCopy; readonly tr: UiCopy } = {
