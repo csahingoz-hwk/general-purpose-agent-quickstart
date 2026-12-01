@@ -371,15 +371,33 @@ export async function cloudBrowsePublicUrl(opts: {
     hmacSecret: opts.hmacSecret,
     fetchImpl: opts.fetchImpl,
   });
+  const page = truncatePageText(raw.text || "");
   return {
     status: "ok",
     url: raw.url || validUrl.href,
     title: raw.title || validUrl.hostname,
     fencedText: fenceUntrustedContent({
-      text: raw.text || "",
+      text: page,
       source: `cloudBrowse:${validUrl.hostname}`,
-      maxChars: 6000,
+      // Already cut to the page limit; the fence must not cut the marker.
+      maxChars: page.length,
     }).fencedText,
     screenshotBase64: raw.screenshotBase64,
   };
+}
+
+/**
+ * Page text returned by `cloudBrowseUrl`. Kept small so a few pages in one
+ * turn fit the model's request budget (6 x 6000 chars used to overflow it).
+ */
+export const CLOUD_BROWSE_MAX_CHARS = 2200;
+
+export function truncatePageText(
+  text: string,
+  maxChars = CLOUD_BROWSE_MAX_CHARS
+): string {
+  if (text.length <= maxChars) {
+    return text;
+  }
+  return `${text.slice(0, maxChars)}\n…[page truncated at ${maxChars} chars]`;
 }
