@@ -2,6 +2,8 @@
 
 Branch `feat/phase-2-background-work` (from `origin/feat/phase-1-reliability-html`). Not merged, not deployed. No migration was run against any project database, no `pnpm build`, no `vercel deploy`, no `gcloud run deploy`, no Scheduler job or Cloud Tasks queue created.
 
+> **Update — Phase 2b** (section at the end): results back to chat + Telegram (A2.6), Telegram conversations, the last fake successes, the jsonb string-scalar fix, and the media / voice model swap are now done on this branch.
+
 Scope done: items **1** (executor), **2** (run endpoint), **3** (delegateTask wired, canned success removed, honest "not yet"), **4** (claim, tick, webhooks), **5** (`ops/cloudrun/` written, not run), **6** (Tasks page), **8** (child tasks). Not done: **5-results-back** (posting finished tasks into chat / Telegram), **6-Telegram conversation**, **9** (full fold of the raw SQL schema into Drizzle — only `BackgroundTask` was folded).
 
 ## What changed
@@ -111,4 +113,118 @@ To re-run:
 ```
 pnpm exec tsx scripts/acceptance/wait-for-vertex.ts && pnpm exec tsx scripts/acceptance/phase2-local.ts
 pnpm exec tsx scripts/acceptance/phase2-pglite-check.ts   # after starting the PGlite server (see file header)
+```
+
+
+---
+
+# Phase 2b — results back, Telegram conversations, last fake successes, media models
+
+Same branch, same rules: no migration, no `pnpm build`, no deploy, no database access, no real Telegram / email / Slack message. **No schema change** (no new migration file): idempotency reuses `ToolExecutionJournal`, Telegram replay reuses `RoutineTriggerProcessedEvent`, and conversations are ordinary `Chat` / `Message_v2` rows with stable ids.
+
+## What changed
+
+### A. Results back to the owner (A2.6) — `lib/tasks/results.ts`, `results-runtime.ts`
+
+- The executor calls a new `onResult` hook after it writes `succeeded`, `failed` or `awaiting_approval`. Production posts **one assistant message row** into the task's chat (if it still exists and belongs to the owner) or into the owner's **"Task results" / "Görev sonuçları"** chat (stable id per owner, created on first use), and sends **the same text to the owner's linked Telegram chat** through the new sender in `lib/telegram-hardened.ts`. Language: the owner's UI language, else the task prompt's (EN/TR).
+- **Exactly once per (task id, status)**: each channel (chat, Telegram) is claimed in the execution journal (`chatId` = task id, `toolCallId` = `result:<key>:<channel>`) before it runs, and the chat message id is a name-based UUID of (task id, key), so even a racing insert can't add a second row. For a paused task the key includes the pending tool call id, so a second pause on another tool is a new message. A failed Telegram send is journalled `failed` and may be retried; a sent one never repeats.
+- **Approval results** carry a Tasks link (`<AUTH_URL>/tasks?task=<id>` — no secret in it) and **signed approve / deny inline buttons** (the existing HMAC `callback_data`, ≤ 64 bytes). Sub-tasks report to their parent only; cancelled tasks are not posted.
+- The Telegram button handler now **resumes from the checkpoint and dispatches** (`executeApprovedTask`) instead of only flipping the status, and acknowledges in EN/TR. `setWebhook` subscribes to `callback_query` (it only had `message`, so the buttons could never arrive) — **the webhook must be re-registered once by the owner** for this to take effect.
+
+### B. Telegram conversations — `lib/telegram/conversation.ts`, `conversation-runtime.ts`, `app/api/telegram-webhook/route.ts`
+
+- Owner text from the linked chat returns 200 at once and runs **a normal assistant turn in `after()`**: default bot (Chief of Staff persona + the owner's soul), the chat's model routing (bot default → Hydrogen, escalation to Neon via `resolveTurnModelAndEffort`), the shared tool registry wrapped with owner approval policies and the Postgres execution journal, web search, memory, and `delegateTask` (origin `telegram`, results come back to the same conversation). Usage goes through `inferenceSession` + `createUsageLedger`.
+- **One persistent conversation per Telegram chat**: a `Chat` row with a stable id (`telegram-chat:<owner>:<tg chat>`), last 20 turns as history; it also shows in the web app.
+- Replies are **plain text chunked to ≤ 4,096 chars** (paragraph → line → word boundaries; emoji surrogate pairs never split).
+- **Long work → background task**: when the owner asks ("in the background" / "arka planda"), when the model calls `delegateTask`, or when the turn passes 50 s, a durable task starts and the reply is "Started — … I'll message you here when it's done" (TR: "Başladım — …"). A tool that needs approval is handed to a task, which pauses and sends the buttons; a task paused by `delegateTask` at creation gets its buttons immediately.
+- Kept: webhook secret check, unlinked-chat refusal (no task, no turn, no spend), owner-email check. **Added: `update_id` replay protection** — there was none before; each update is claimed once (atomic `INSERT … ON CONFLICT DO NOTHING`), and a re-delivery is acknowledged and ignored.
+
+### C. Last fake successes and the jsonb bug
+
+- `/api/subagents/browser` and `/api/subagents/coder` no longer write `succeeded` without real work. Without the cloud-browser runtime (Phase 8) / Mac bridge (Phase 5) **and** an attached runner they fail at once with the EN/TR runtime reason and answer **503**. Tasks now carry `runtime` `cloud-browser` / `mac`, so an approval can never resume them as a plain cloud task. The coder's built-in "dry-run validated" success is gone; the browser path executes each allowed step through a runner and fails on the first failed step.
+- `JSON.stringify(...)::jsonb` replaced with `sql.json(...)` in `lib/bots/roster.ts` (skill slugs), `lib/memory/store.ts` (journal tags ×2) and `lib/share/published-pages.ts` (snapshot items). Reads go through `readJsonArrayColumn`, which also parses rows already stored as JSON string scalars (no migration). Shared helper: `lib/db/json-column.ts`.
+
+### D. Media and voice models — `lib/ai/google-models.ts`
+
+All ids in one module (all **GA** in the Vertex publisher catalog, checked on 1 Dec):
+
+| Use | Model | Where / how |
+|---|---|---|
+| Image (default) | `gemini-nano-banana-2.1` | `generateContent`, `responseModalities: ["IMAGE"]`, `global` |
+| Image (studio / 4K / layouts) | `gemini-3-pro-image` | same; `imageConfig.imageSize: "4K"` |
+| Image (ultra-low latency) | `gemini-3.1-flash-lite-image` | same |
+| Image fallback (404 / 5xx only) | chain → `gemini-nano-banana-2.1` → `gemini-3.1-flash-image` | 400 stops the chain |
+| Video | `gemini-omni-1.2-flash` | **Interactions API only** (`v1beta1/projects/*/locations/global/interactions`, `background: true`, poll) |
+| Video fallback | `veo-3.1-fast-generate-001` | `us-central1`, `predictLongRunning` + `fetchPredictOperation`, 4 s / 720p / no audio |
+| Video understanding | `gemini-4-carbon`, `gemini-4-neon`, `gemini-4-hydrogen` | `global` |
+| Live voice | `gemini-3.8-live` | `DEFAULT_LIVE_MODEL` now reads the module |
+| TTS | `gemini-3.8-flash-tts` | constant only (no TTS code path exists yet) |
+| STT | `gemini-3.5-transcribe` | replaces `gemini-4-hydrogen` in `lib/voice/voice-service.ts`; `thinkingConfig` dropped |
+
+- `imagen-4.0-generate-001` and `veo-2.0-generate-001` are gone (media studio, image document handler, visual studio, media route, tools). Env overrides (`GEMINI_IMAGE_MODEL` / legacy `GEMINI_IMAGEN_MODEL`, `GEMINI_VIDEO_MODEL` / `GEMINI_VEO_MODEL`) accept only the listed models.
+- **`gemini-3.8-flash` is never a text/chat model**: `getLanguageModel` refuses it (and any `gemini-3.8-flash-*` or the Live id) before routing. Audit of existing code and tests: no text/chat path used plain `gemini-3.8-flash`; the only mentions are guards and negative tests.
+- The video path used to invent `operations/veo-staged-…` names and leave the task `running` forever in production (it only called Google when a test injected `fetch`). Now the job really starts, runs in `after()` (start → poll → fallback), saves the mp4 to the private file store and finishes the `media_gen` task `succeeded` with the file link, or `failed` with each model's reason. Without a background runner the task fails at once.
+
+## Results
+
+### Static checks and unit tests
+
+| Check | Result |
+|---|---|
+| `pnpm exec tsc --noEmit` | pass |
+| `pnpm check` (biome) | pass (471 files) |
+| `pnpm test:security` (`.vercel/` moved aside and restored) | **342 / 342 pass** (was 328) |
+
+New tests (all with fakes; the Telegram Bot API is a mock at `https://telegram.mock`, the real one is never called):
+
+| Test | What it proves | Result |
+|---|---|---|
+| results: once per (task, status) | first call posts 1 chat row + 1 Telegram message; replay and 2 concurrent calls post nothing more; routine (no chat) → "Task results" chat | pass |
+| results: approval | Tasks link without secrets, 2 signed buttons ≤ 64 bytes that verify, a pause on a new tool is a new message | pass |
+| results: TR / skips / retry | Turkish copy; sub-task and cancelled not posted; unlinked Telegram skipped; failed send → retry allowed, chat not repeated | pass |
+| executor `onResult` | called for succeeded, failed (browser runtime) and awaiting_approval (`needsApproval` tool) | pass |
+| Telegram inbound | TR text starts a turn; same `update_id` → duplicate ignored; unlinked chat → ignored, 0 tasks; bad secret → 401 | pass |
+| Telegram approve button | signed approve → `decideApproval` (resume + dispatch) once; replayed callback ignored | pass |
+| Telegram turn EN + TR | replies in the message's language, one stable conversation chat, user/assistant rows saved, sent via the mock API | pass |
+| Telegram long work | 9 k-char reply → ≥ 3 chunks ≤ 4,096, no text lost, emoji intact; "arka planda" → task + TR "Başladım"; 50 s timeout → task + EN "Started"; approval tool → task; `delegateTask` → no second task; paused-at-creation → approval reply; DB hiccup on save still answers; model 429 → TR failure text | pass |
+| chunk / send | surrogate-safe split; buttons only on last chunk; no token → `telegram_not_configured`, no request | pass |
+| subagents no fake success | browser without runtime / without runner / with a failing runner → failed; coder without Mac bridge → failed with TR copy; 0 `succeeded`, no canned strings | pass |
+| image selection + fallback | default / studio / 4K / layout / fast choices; 503 → next model; 400 stops; `generateContent` + `IMAGE`, never `:predict`; studio sends `imageSize: 4K` | pass |
+| video chain | Omni via Interactions (global) → failed job → Veo in `us-central1` with 4 s / 720p; no retired id in any URL | pass |
+| model ids / chat rule | live / TTS / STT / understanding ids from one module; `gemini-3.8-flash` (+ prefixes, `-tts`, `-image`, Live) refused for chat; no picker model is forbidden; source scan of chat / voice / media / Telegram files finds no plain `gemini-3.8-flash` and no retired media id | pass |
+
+Existing tests changed to the new honest behaviour: browser / coder subagent tests now inject a runtime + runner; media tests use the Gemini image response shape and assert `media_image_ok`; voice test expects `gemini-3.5-transcribe`.
+
+### Real media calls (dev OIDC → WIF, `scripts/acceptance/phase2b-media.ts`, outputs in `scripts/acceptance/out/`, git-ignored)
+
+Production code path (`generateImage`, `runVideoToCompletion`); only the file store and usage ledger were in memory.
+
+| Call | Model used | Latency | Output | Result |
+|---|---|---|---|---|
+| Image, default | `gemini-nano-banana-2.1` (HTTP 200, no fallback) | 13.7 s | 738,518 B PNG (`phase2b-nano-banana-2.1.png`) | **pass** |
+| Image, fast | `gemini-3.1-flash-lite-image` (HTTP 200, no fallback) | 2.8 s | 101,028 B JPEG (`phase2b-flash-lite-image.jpg`) | **pass** |
+| Video, primary | `gemini-omni-1.2-flash` | 1.6 s to start, failed after ~12 s | none | **not available on this Vertex project** — see below |
+| Video, fallback | `veo-3.1-fast-generate-001` (chain moved on by itself) | 35.4 s total incl. the Omni attempt | 1,131,021 B mp4, **4.0 s, 1280×720** (`phase2b-video.mp4`) | **pass** |
+
+Omni errors, recorded exactly:
+- `generateContent` → `400 INVALID_ARGUMENT`: "gemini-omni-1.2-flash is only supported in the Interactions API and cannot be called directly via generateContent." (`videoConfig` has only `task`; there is no duration / resolution field.)
+- Interactions API (`v1beta1/projects/<project>/locations/global/interactions`, `response_modalities: ["video"]`, `background: true`): created (200, `in_progress`), then `status: "failed"` with `errors: [{"message": "Internal error encountered.", "code": "invalid_request"}]`; a retry with `generation_config.video_config.task = "text_to_video"` failed the same way (`"code": "not_found"`). 4 attempts in total, all failed the same way; no 429.
+
+No 429 during the media run. Spend: 2 images + one 4 s Veo Fast clip without audio + 4 failed Omni jobs (whether failed jobs are billed is not known) — expected well under the approved ~$1; check the Vertex billing report to confirm.
+
+## Not proven / known gaps
+
+- **Telegram and results-back were not run against Telegram or a database** (by rule): unit tests with a mocked Bot API and in-memory stores only. The production turn (`conversation-runtime.ts`) is type-checked but not exercised end to end — it needs the preview database and a test bot. After deploy the owner must **re-run `setWebhook`** so `callback_query` updates arrive.
+- **Omni video** is not usable on this Vertex project today (error above); every video falls back to Veo 3.1 Fast, which costs ~12 s extra for the failed Omni attempt. Setting `GEMINI_VIDEO_MODEL=veo-3.1-fast-generate-001` skips it.
+- **Video job in `after()`**: bounded by the host's max duration (Vercel 300 s). Veo Fast took ~35 s here; a job that outlives the function leaves its `media_gen` task `running`. Moving media jobs into the durable executor / Cloud Run is a follow-up.
+- **STT model swap (`gemini-3.5-transcribe`) and the Gemini-API-key Omni path are unit-tested only**, no real call; TTS has no code path yet (constant only).
+- No per-conversation lock: two Telegram messages sent within a second run as two parallel turns.
+- Results-back covers tasks finished by the executor and `delegateTask` pauses from Telegram. A `delegateTask` paused at creation from **web chat** still shows only as the chat card (no Telegram ping).
+- Inherited from Phase 2: the previous rerun items (b, c, e of the Vertex run) still need quota; everything on preview still needs the database and the owner's go.
+
+To re-run:
+
+```
+pnpm exec tsx scripts/acceptance/phase2b-media.ts               # img, lite, video (real Vertex, ~$0.5)
+pnpm exec tsx scripts/acceptance/phase2b-media.ts --only=img   # one image only
 ```
