@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { ensureParitySchema } from "@/lib/db/ensure-parity-schema";
+import { asJsonParam, readJsonArrayColumn } from "@/lib/db/json-column";
 import {
   getSharedPostgresClient,
   resolveSharedPostgresUrl,
@@ -811,7 +812,7 @@ export function createPostgresMemoryStore(
         const sql = await readySql();
         const [row] = await sql`
           INSERT INTO "MemoryJournalEntry" ("id", "userId", "title", "body", "tags", "source")
-          VALUES (${id}, ${userId}, ${title.trim()}, ${body.trim()}, ${JSON.stringify(cleanTags)}::jsonb, ${source})
+          VALUES (${id}, ${userId}, ${title.trim()}, ${body.trim()}, ${sql.json(asJsonParam(cleanTags))}, ${source})
           RETURNING "id", "userId", "title", "body", "tags", "source", "createdAt"
         `;
         return {
@@ -819,7 +820,7 @@ export function createPostgresMemoryStore(
           userId: String(row.userId),
           title: String(row.title),
           body: String(row.body),
-          tags: Array.isArray(row.tags) ? row.tags.map(String) : cleanTags,
+          tags: readJsonArrayColumn(row.tags).map(String),
           source: row.source as "chat" | "routine" | "manual",
           createdAt: new Date(row.createdAt).toISOString(),
         };
@@ -854,7 +855,7 @@ export function createPostgresMemoryStore(
                 SET
                   "title" = ${title.trim()},
                   "body" = ${body.trim()},
-                  "tags" = ${JSON.stringify(cleanTags)}::jsonb
+                  "tags" = ${sql.json(asJsonParam(cleanTags))}
                 WHERE "userId" = ${userId} AND "id" = ${id}
                 RETURNING "id", "userId", "title", "body", "tags", "source", "createdAt"
               `
@@ -875,7 +876,7 @@ export function createPostgresMemoryStore(
           userId: String(row.userId),
           title: String(row.title),
           body: String(row.body),
-          tags: Array.isArray(row.tags) ? row.tags.map(String) : [],
+          tags: readJsonArrayColumn(row.tags).map(String),
           source: row.source as "chat" | "routine" | "manual",
           createdAt: new Date(row.createdAt).toISOString(),
         };
@@ -904,7 +905,7 @@ export function createPostgresMemoryStore(
             userId: String(row.userId),
             title: String(row.title),
             body: String(row.body),
-            tags: Array.isArray(row.tags) ? row.tags.map(String) : [],
+            tags: readJsonArrayColumn(row.tags).map(String),
             source: row.source as "chat" | "routine" | "manual",
             createdAt: new Date(row.createdAt).toISOString(),
           }))

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { buildSoulPrompt } from "@/lib/ai/prompts";
 import { ensureParitySchema } from "@/lib/db/ensure-parity-schema";
+import { asJsonParam, readJsonArrayColumn } from "@/lib/db/json-column";
 import { getSharedPostgresClient } from "@/lib/db/shared-pool";
 import { isMascotVariant, type MascotVariant } from "@/lib/mascot";
 import type { ProfileFact } from "@/lib/memory/store";
@@ -252,9 +253,7 @@ export function createPostgresBotRosterStore(): BotRosterStore {
                 ? "gemini-4-neon"
                 : "gemini-4-hydrogen",
             mascotVariant: isMascotVariant(mv) ? mv : "blue",
-            skillSlugs: Array.isArray(r.skillSlugs)
-              ? r.skillSlugs.map(String)
-              : [],
+            skillSlugs: readJsonArrayColumn(r.skillSlugs).map(String),
             builtIn: false,
           });
         }
@@ -306,7 +305,7 @@ export function createPostgresBotRosterStore(): BotRosterStore {
           "id", "userId", "slug", "name", "description", "soul", "defaultModel", "mascotVariant", "skillSlugs"
         ) VALUES (
           ${id}, ${userId}, ${normalized}, ${name.trim().slice(0, 80)}, ${description.trim().slice(0, 240)},
-          ${soul.trim().slice(0, 4000)}, ${safeModel}, ${safeMascot}, ${JSON.stringify(cleanedSkills)}::jsonb
+          ${soul.trim().slice(0, 4000)}, ${safeModel}, ${safeMascot}, ${sql.json(asJsonParam(cleanedSkills))}
         )
         ON CONFLICT ("userId", "slug") DO UPDATE SET
           "name" = EXCLUDED."name",

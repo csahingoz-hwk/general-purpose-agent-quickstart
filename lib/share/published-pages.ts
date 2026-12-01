@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { containsRestrictedWorkData } from "@/lib/connectors/google-workspace";
 import { ensureParitySchema } from "@/lib/db/ensure-parity-schema";
+import { asJsonParam, readJsonArrayColumn } from "@/lib/db/json-column";
 
 export type SanitizedShareItem = {
   kind: "openui" | "fixture" | "weather" | "document" | "summary";
@@ -267,7 +268,7 @@ export function createPostgresPublishedPageStore(): PublishedPageStore {
             "id", "userId", "tokenHash", "title", "sanitizedPayload", "expiresAt"
           ) VALUES (
             ${id}, ${opts.userId}, ${tokenHash}, ${cleanTitle},
-            ${JSON.stringify(cleanItems)}::jsonb, ${expiresAt}::timestamptz
+            ${sql.json(asJsonParam(cleanItems))}, ${expiresAt}::timestamptz
           )
           RETURNING *
         `;
@@ -314,9 +315,7 @@ export function createPostgresPublishedPageStore(): PublishedPageStore {
         return {
           id: String(row.id),
           title: String(row.title),
-          items: Array.isArray(row.sanitizedPayload)
-            ? (row.sanitizedPayload as SanitizedShareItem[])
-            : [],
+          items: readJsonArrayColumn<SanitizedShareItem>(row.sanitizedPayload),
           createdAt: new Date(String(row.createdAt)).toISOString(),
           expiresAt: new Date(String(row.expiresAt)).toISOString(),
         };
@@ -345,9 +344,7 @@ export function createPostgresPublishedPageStore(): PublishedPageStore {
         return rows.map((r) => ({
           id: String(r.id),
           title: String(r.title),
-          itemCount: Array.isArray(r.sanitizedPayload)
-            ? r.sanitizedPayload.length
-            : 0,
+          itemCount: readJsonArrayColumn(r.sanitizedPayload).length,
           createdAt: new Date(String(r.createdAt)).toISOString(),
           expiresAt: new Date(String(r.expiresAt)).toISOString(),
           revokedAt: r.revokedAt
