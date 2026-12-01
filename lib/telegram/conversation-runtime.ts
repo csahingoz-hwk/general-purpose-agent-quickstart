@@ -42,8 +42,14 @@ import {
   createPostgresExecutionJournalStore,
 } from "@/lib/safety/approval-preferences";
 import { dispatchTask } from "@/lib/tasks/executor-runtime";
-import { ensureOwnerChat } from "@/lib/tasks/results-runtime";
-import { createPostgresTaskStore } from "@/lib/tasks/runner";
+import {
+  deliverTaskResultInProduction,
+  ensureOwnerChat,
+} from "@/lib/tasks/results-runtime";
+import {
+  type BackgroundTaskRecord,
+  createPostgresTaskStore,
+} from "@/lib/tasks/runner";
 import { resolveTaskRuntime } from "@/lib/tasks/runtime";
 import { createTaskWebSearchTool } from "@/lib/tasks/task-tools";
 import { sendTelegramText } from "@/lib/telegram-hardened";
@@ -267,6 +273,7 @@ async function runAssistantTurn(opts: {
 
   let pendingApproval = false;
   const startedTaskIds: string[] = [];
+  const approvalTaskIds: string[] = [];
   for (const step of run.steps ?? []) {
     const answered = new Set((step.toolResults ?? []).map((r) => r.toolCallId));
     for (const call of step.toolCalls ?? []) {
@@ -278,9 +285,18 @@ async function runAssistantTurn(opts: {
       if (r.toolName !== "delegateTask") {
         continue;
       }
-      const out = r.output as { task?: { id?: string }; status?: string };
+      const out = r.output as {
+        task?: BackgroundTaskRecord;
+        status?: string;
+      };
       if (out?.task?.id && out.status !== "failed") {
         startedTaskIds.push(out.task.id);
+        if (out.status === "awaiting_approval") {
+          // Paused at creation (never reached the executor): send the
+          // approve / deny buttons now through results-back.
+          approvalTaskIds.push(out.task.id);
+          await deliverTaskResultInProduction(out.task).catch(() => null);
+        }
       }
     }
   }
@@ -291,7 +307,12 @@ async function runAssistantTurn(opts: {
     pendingApproval,
     tasks: startedTaskIds.length,
   });
-  return { text: run.text ?? "", pendingApproval, startedTaskIds };
+  return {
+    text: run.text ?? "",
+    pendingApproval,
+    startedTaskIds,
+    approvalTaskIds,
+  };
 }
 
 export function createProductionTelegramConversationDeps(): TelegramConversationDeps {

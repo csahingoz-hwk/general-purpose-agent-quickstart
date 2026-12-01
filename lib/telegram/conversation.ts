@@ -28,6 +28,11 @@ export type TelegramAssistantTurnResult = {
   pendingApproval: boolean;
   /** Background tasks the model started during the turn (delegateTask). */
   startedTaskIds: string[];
+  /**
+   * Of those, tasks paused for approval at creation (risky / sending work).
+   * Their approve / deny buttons are sent by results-back.
+   */
+  approvalTaskIds?: string[];
 };
 
 export type TelegramConversationDeps = {
@@ -176,16 +181,23 @@ export async function runTelegramConversationTurn(
   }
 
   const history = await deps.loadHistory(chatId).catch(() => []);
-  await deps.saveMessage({
-    chatId,
-    messageId: telegramUserMessageId(
-      input.userId,
-      input.telegramChatId,
-      input.updateId
-    ),
-    role: "user",
-    text,
-  });
+  // Best effort: a storage hiccup must not cost the owner the answer.
+  await deps
+    .saveMessage({
+      chatId,
+      messageId: telegramUserMessageId(
+        input.userId,
+        input.telegramChatId,
+        input.updateId
+      ),
+      role: "user",
+      text,
+    })
+    .catch((err: unknown) =>
+      log("telegram.save_user_failed", {
+        error: err instanceof Error ? err.name : "unknown",
+      })
+    );
 
   const toBackground = async (
     outcome: "background" | "approval",
@@ -237,6 +249,15 @@ export async function runTelegramConversationTurn(
     return await toBackground("approval", copy.telegramNeedsApproval);
   }
   const answer = turn.text.trim();
+  if (turn.approvalTaskIds?.length) {
+    return await reply(
+      "approval",
+      answer
+        ? `${answer}\n\n${copy.telegramNeedsApproval}`
+        : copy.telegramNeedsApproval,
+      turn.approvalTaskIds[0]
+    );
+  }
   if (turn.startedTaskIds.length > 0) {
     return await reply(
       "background",

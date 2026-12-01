@@ -683,6 +683,40 @@ test("telegram turn: long replies are chunked to ≤4,096 chars; long work, time
   assert.equal(r4.taskId, "t-9");
   assert.equal(del.started.length, 0);
 
+  // delegateTask paused a risky task at creation → approval reply (TR).
+  const pausedAtCreation = conversationDeps({
+    runAssistantTurn: () =>
+      Promise.resolve({
+        text: "",
+        pendingApproval: false,
+        startedTaskIds: ["t-10"],
+        approvalTaskIds: ["t-10"],
+      }),
+  });
+  const r6 = await runTelegramConversationTurn(
+    {
+      userId: OWNER,
+      telegramChatId: TG_CHAT,
+      text: "Ev sahibine e-postayı gönder",
+      updateId: "9",
+    },
+    pausedAtCreation.deps
+  );
+  assert.equal(r6.outcome, "approval");
+  assert.equal(r6.taskId, "t-10");
+  assert.equal(r6.reply, getCopy("tr").telegramNeedsApproval);
+
+  // Storage hiccup on the user message still answers.
+  const flaky = conversationDeps({
+    saveMessage: () => Promise.reject(new Error("db down")),
+  });
+  const r7 = await runTelegramConversationTurn(
+    { userId: OWNER, telegramChatId: TG_CHAT, text: "Hello", updateId: "10" },
+    flaky.deps
+  );
+  assert.equal(r7.outcome, "replied");
+  assert.equal(flaky.tg.sent.length, 1);
+
   // Model failure → honest EN/TR failure text, not silence.
   const broken = conversationDeps({
     runAssistantTurn: () => Promise.reject(new Error("429 rate limited")),
