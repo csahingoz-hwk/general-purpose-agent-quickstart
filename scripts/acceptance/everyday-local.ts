@@ -134,6 +134,19 @@ const realCopilot = (() => {
     hmac.length >= 16 ? "" : "CLOUD_COMPUTER_HMAC_SECRET",
     token ? "" : "COPILOT_GITHUB_TOKEN",
   ].filter(Boolean);
+  // `vercel env pull` writes sensitive values as a bracketed placeholder
+  // (e.g. "[SENSITIVE]"); those are not credentials.
+  const placeholder = (v: string) => /^\[[A-Z_ ]{3,20}\]$/.test(v);
+  const redacted = [
+    placeholder(relayUrl) ? "CLOUD_COMPUTER_RELAY_URL" : "",
+    placeholder(hmac) ? "CLOUD_COMPUTER_HMAC_SECRET" : "",
+    placeholder(token) ? "COPILOT_GITHUB_TOKEN" : "",
+  ].filter(Boolean);
+  if (redacted.length > 0) {
+    throw new Error(
+      `--copilot-env: ${redacted.join(", ")} hold a redacted placeholder, not a value (sensitive env vars cannot be pulled); real Layer 2 cannot run from this file`
+    );
+  }
   if (missing.length > 0) {
     throw new Error(`--copilot-env: missing ${missing.join(", ")}`);
   }
