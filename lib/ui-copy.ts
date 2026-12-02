@@ -466,6 +466,8 @@ const en = {
     "The model call failed ({reason}), so the task stopped. Nothing was marked done.",
   taskModelRetrying:
     "The model is busy ({reason}); the task will retry from the last saved step.",
+  taskModelGaveUp:
+    "Every model lane stayed busy ({reason}) after {n} retries (Gemini, then the Copilot and Mac mini backups), so the task stopped. Nothing was marked done; start it again later.",
   taskNoModelReply:
     "The task ended without a model reply, so it was marked failed instead of done.",
   taskResultSucceeded: "✅ Task done: {title}",
@@ -1446,6 +1448,8 @@ const tr: UiCopy = {
     "Model çağrısı başarısız oldu ({reason}), bu yüzden görev durdu. Hiçbir şey tamamlandı olarak işaretlenmedi.",
   taskModelRetrying:
     "Model şu an meşgul ({reason}); görev son kaydedilen adımdan yeniden denenecek.",
+  taskModelGaveUp:
+    "Tüm model hatları {n} denemeden sonra da meşguldü ({reason}; Gemini, ardından Copilot ve Mac mini yedekleri), bu yüzden görev durdu. Hiçbir şey tamamlandı olarak işaretlenmedi; daha sonra yeniden başlat.",
   taskNoModelReply:
     "Görev model yanıtı olmadan bitti, bu yüzden tamamlandı değil başarısız olarak işaretlendi.",
   taskResultSucceeded: "✅ Görev tamamlandı: {title}",

@@ -562,12 +562,12 @@ test("cancel: cancelling during a model step stops the slice; no further model c
   assert.equal(result.outcome, "cancelled");
   assert.equal(model.calls(), 1);
   assert.equal(result.task?.status, "cancelled");
-  // A later slice does nothing.
+  // A later slice does nothing and reports the cancel (not "try later").
   const again = await runTaskSlice(deps(store, model.step), {
     taskId: task.id,
     deadlineAt: FAR(),
   });
-  assert.equal(again.outcome, "lease_held");
+  assert.equal(again.outcome, "cancelled");
   assert.equal(model.calls(), 1);
 });
 

@@ -409,7 +409,8 @@ export function createInMemoryTaskStore(): DurableTaskStore {
     },
     releaseLease({ id, owner, checkpoint, stepMessage, retryAt, now }) {
       const found = tasks.get(id);
-      if (!found || found.leaseOwner !== owner) {
+      // Never touch a row the owner cancelled (or that finished) meanwhile.
+      if (!found || found.status !== "running" || found.leaseOwner !== owner) {
         return Promise.resolve(null);
       }
       const updated: BackgroundTaskRecord = {
@@ -788,7 +789,7 @@ export function createPostgresTaskStore(): DurableTaskStore {
             "steps" = ${appendStepSql(sql, stepMessage, at)},
             "leaseOwner" = ${retryAt ? "backoff" : null},
             "leaseUntil" = ${retryAt ? retryAt.toISOString() : null}
-          WHERE "id" = ${id} AND "leaseOwner" = ${owner}
+          WHERE "id" = ${id} AND "status" = 'running' AND "leaseOwner" = ${owner}
           RETURNING *
         `;
         return row ? mapRow(row) : null;

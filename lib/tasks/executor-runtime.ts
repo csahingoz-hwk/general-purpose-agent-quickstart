@@ -7,7 +7,6 @@ import {
   isPremiumModel,
 } from "@/lib/ai/routing/catalog";
 import { createUsageLedger } from "@/lib/ai/routing/ledger";
-import { inferenceSession } from "@/lib/ai/routing/session";
 import { recordRoutineOutcome } from "@/lib/cron/claim";
 import { createPostgresCheckInStateStore } from "@/lib/cron/smart-checkin";
 import { getUserHomeLocation } from "@/lib/db/queries";
@@ -21,12 +20,12 @@ import {
 import { type DispatchResult, dispatchTaskRun } from "./dispatch";
 import {
   type ExecutorDeps,
-  generateTextModelStep,
   runTaskSlice,
   type SliceResult,
   sliceDeadlineAt,
 } from "./executor";
 import { deliverTaskResultInProduction, ownerLocale } from "./results-runtime";
+import { createRoutedTaskModelStep } from "./routed-model-step";
 import {
   type BackgroundTaskRecord,
   createPostgresTaskStore,
@@ -94,28 +93,21 @@ export function createProductionExecutorDeps(opts?: {
         },
       });
     },
-    runModelStep: async (args) => {
-      const availability = await getRequestModelAvailability();
-      const execution = {
-        ledger: createUsageLedger(args.task.userId, args.task.id),
-        // Phase 5: the same backup lanes as the chat route. Before this, the
-        // executor never listed Copilot, so a Vertex 429 could not fall back.
-        available: [
-          ...new Set([
-            ...availability.models.map((m) => m.id).filter(isPremiumModel),
-            ...crossProviderFallbackLanes(),
-          ]),
-        ],
-        exposed: false,
-        toolBoundary: false,
-        fallbackUsed: false,
-      };
-      const step = generateTextModelStep(
-        (task) => getLanguageModel(resolveTaskRuntimeModel(task.modelId)),
-        (task) => task.effort
-      );
-      return await inferenceSession.run(execution, () => step(args));
-    },
+    // Phase 5: the same backup lanes as the chat route. Before this, the
+    // executor never listed Copilot, so a Vertex 429 could not fall back.
+    runModelStep: createRoutedTaskModelStep({
+      available: async () => {
+        const availability = await getRequestModelAvailability();
+        return [
+          ...availability.models.map((m) => m.id).filter(isPremiumModel),
+          ...crossProviderFallbackLanes(),
+        ];
+      },
+      ledger: (task) => createUsageLedger(task.userId, task.id),
+      resolveModel: (task) =>
+        getLanguageModel(resolveTaskRuntimeModel(task.modelId)),
+      resolveEffort: (task) => task.effort,
+    }),
     onFinished: async (task) => {
       if (task.scheduleId && task.status !== "awaiting_approval") {
         await recordRoutineOutcome({

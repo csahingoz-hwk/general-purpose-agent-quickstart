@@ -61,6 +61,10 @@ export type ModelStepResult = {
   responseMessages: ModelMessage[];
   text: string;
   toolCallCount: number;
+  /** Phase 5: the lane that answered (routed chain), when known. */
+  servedBy?: string;
+  /** The model it replaced when a backup lane answered. */
+  fallbackFrom?: string | null;
 };
 
 export type RunModelStep = (args: {
@@ -108,6 +112,10 @@ export type RunSliceOptions = {
   stepReserveMs?: number;
   /** Loop guard (not a budget): the model step at this count is text-only (default 8). */
   maxModelSteps?: number;
+  /**
+   * How often the row is re-read for an owner cancel while a model call or a
+   * tool runs (default 2 s, so a cancel stops the slice well within 10 s).
+   */
   cancelPollMs?: number;
 };
 
@@ -134,8 +142,49 @@ const TRANSIENT_CODES = new Set([
   "timeout_first_byte",
   "timeout_idle",
 ]);
-/** Loop guard on consecutive transient provider errors (then fail honestly). */
-const MAX_CONSECUTIVE_TRANSIENT = 6;
+/**
+ * Loop guard on consecutive transient provider errors (then fail honestly).
+ * Each step already walks the whole subscription chain (Vertex → Copilot →
+ * Mac mini) before it counts as one error here, so this bounds how long a
+ * task waits for ALL lanes to recover: 30+60+120+240+480+600 s ≈ 25 min.
+ */
+export const MAX_CONSECUTIVE_TRANSIENT = 6;
+export const DEFAULT_CANCEL_POLL_MS = 2000;
+
+const CANCELLED_MARK = "task_cancelled";
+
+/** Rejects once `signal` aborts (used to stop waiting on a slow call). */
+function abortRace<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    work.catch(() => undefined);
+    return Promise.reject(signal.reason);
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      work.catch(() => undefined);
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    work.then(
+      (v) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(v);
+      },
+      (e) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(e);
+      }
+    );
+  });
+}
+
+function isCancelAbort(signal: AbortSignal): boolean {
+  return (
+    signal.aborted &&
+    String((signal.reason as Error | undefined)?.message ?? "") ===
+      CANCELLED_MARK
+  );
+}
 
 export const DEFAULT_LEASE_MS = 15 * 60 * 1000;
 /** Parent re-check interval while sub-tasks run (children also wake it). */
@@ -266,7 +315,7 @@ export async function runTaskSlice(
   const leaseMs = opts.leaseMs ?? DEFAULT_LEASE_MS;
   const reserve = opts.stepReserveMs ?? DEFAULT_STEP_RESERVE_MS;
   const maxModelSteps = opts.maxModelSteps ?? DEFAULT_MAX_MODEL_STEPS;
-  const cancelPollMs = opts.cancelPollMs ?? 5000;
+  const cancelPollMs = opts.cancelPollMs ?? DEFAULT_CANCEL_POLL_MS;
   const log = deps.log ?? (() => undefined);
   const { store } = deps;
   const approvals = deps.approvals ?? resolveApprovalStore();
@@ -280,7 +329,13 @@ export async function runTaskSlice(
   if (!leased) {
     const existing = await store.getTaskById(opts.taskId);
     return {
-      outcome: existing ? "lease_held" : "not_found",
+      // A cancel during back-off / while another slice held the lease is a
+      // final answer, not "try again later".
+      outcome: existing
+        ? existing.status === "cancelled"
+          ? "cancelled"
+          : "lease_held"
+        : "not_found",
       task: existing,
       modelCalls: 0,
       toolSteps: 0,
@@ -354,6 +409,23 @@ export async function runTaskSlice(
     const message = runtimeUnavailableMessage(availability.code, locale);
     return await finish("failed", { stepMessage: message, error: message });
   }
+
+  // One cancel watch for the whole slice: model calls, tool runs and saves
+  // all stop within `cancelPollMs` of the owner's cancel.
+  const sliceCancel = new AbortController();
+  const cancelWatch = setInterval(() => {
+    store
+      .getTaskById(task.id)
+      .then((row) => {
+        // Cancelled (or otherwise no longer running): stop; `stopped()`
+        // then reports what the row actually says.
+        if (row && row.status !== "running") {
+          sliceCancel.abort(new Error(CANCELLED_MARK));
+        }
+      })
+      .catch(() => undefined);
+  }, cancelPollMs);
+  cancelWatch.unref?.();
 
   try {
     const tools = await deps.buildTools(task);
@@ -574,22 +646,28 @@ export async function runTaskSlice(
                       )(call.input, {
                         toolCallId: call.toolCallId,
                         messages: cp.messages,
-                        abortSignal: AbortSignal.timeout(
-                          Math.max(1000, opts.deadlineAt - now())
-                        ),
+                        abortSignal: AbortSignal.any([
+                          sliceCancel.signal,
+                          AbortSignal.timeout(
+                            Math.max(1000, opts.deadlineAt - now())
+                          ),
+                        ]),
                       })
                     );
                   const boundId = consumedId;
-                  const value = boundId
-                    ? await runWithApprovedAction(
-                        {
-                          approvalId: boundId,
-                          toolName: call.toolName,
-                          actionDigest: digest,
-                        },
-                        runTool
-                      )
-                    : await runTool();
+                  const value = await abortRace(
+                    boundId
+                      ? runWithApprovedAction(
+                          {
+                            approvalId: boundId,
+                            toolName: call.toolName,
+                            actionDigest: digest,
+                          },
+                          runTool
+                        )
+                      : runTool(),
+                    sliceCancel.signal
+                  );
                   await deps.journal
                     .finishExecution({
                       chatId: task.id,
@@ -599,6 +677,10 @@ export async function runTaskSlice(
                     .catch(() => undefined);
                   output = { type: "json", value: toJsonSafe(value) as never };
                 } catch (err) {
+                  if (isCancelAbort(sliceCancel.signal)) {
+                    // Owner cancelled mid-tool: stop now; the row says cancelled.
+                    return await stopped();
+                  }
                   await deps.journal
                     .finishExecution({
                       chatId: task.id,
@@ -704,39 +786,42 @@ export async function runTaskSlice(
         () => controller.abort(new Error("task_slice_deadline")),
         Math.max(1000, opts.deadlineAt - now())
       );
-      const cancelWatch = setInterval(() => {
-        store
-          .getTaskById(task.id)
-          .then((row) => {
-            if (row && row.status !== "running") {
-              controller.abort(new Error("task_cancelled"));
-            }
-          })
-          .catch(() => undefined);
-      }, cancelPollMs);
+      const forwardCancel = () => controller.abort(sliceCancel.signal.reason);
+      if (sliceCancel.signal.aborted) {
+        forwardCancel();
+      } else {
+        sliceCancel.signal.addEventListener("abort", forwardCancel, {
+          once: true,
+        });
+      }
       let step: ModelStepResult;
       try {
-        step = await deps.runModelStep({
-          task,
-          system,
-          messages: wrapUp
-            ? [
-                ...cp.messages,
-                {
-                  role: "user",
-                  content:
-                    "Stop using tools now and write the final result from what you have.",
-                },
-              ]
-            : cp.messages,
-          tools: wrapUp ? {} : schemas,
-          abortSignal: controller.signal,
-        });
+        // Raced against the abort so a lane that ignores the signal can
+        // never keep a cancelled slice alive.
+        step = await abortRace(
+          deps.runModelStep({
+            task,
+            system,
+            messages: wrapUp
+              ? [
+                  ...cp.messages,
+                  {
+                    role: "user",
+                    content:
+                      "Stop using tools now and write the final result from what you have.",
+                  },
+                ]
+              : cp.messages,
+            tools: wrapUp ? {} : schemas,
+            abortSignal: controller.signal,
+          }),
+          controller.signal
+        );
       } catch (err) {
         const abortReason = String(
           (controller.signal.reason as Error | undefined)?.message ?? ""
         );
-        if (abortReason === "task_cancelled") {
+        if (abortReason === CANCELLED_MARK) {
           return await stopped();
         }
         if (abortReason === "task_slice_deadline") {
@@ -759,15 +844,28 @@ export async function runTaskSlice(
             `model_${code}`
           );
         }
-        const message = fillCopy(copy.taskModelFailed, { reason: code });
+        const message = TRANSIENT_CODES.has(code)
+          ? fillCopy(copy.taskModelGaveUp, {
+              reason: code,
+              n: cp.consecutiveTransientErrors,
+            })
+          : fillCopy(copy.taskModelFailed, { reason: code });
         return await finish("failed", { stepMessage: message, error: message });
       } finally {
         clearTimeout(deadlineTimer);
-        clearInterval(cancelWatch);
+        sliceCancel.signal.removeEventListener("abort", forwardCancel);
       }
 
       cp.consecutiveTransientErrors = 0;
       cp.modelCalls += 1;
+      if (step.servedBy) {
+        cp.servedBy = [...(cp.servedBy ?? []), step.servedBy];
+        log("task.model_step", {
+          taskId: task.id,
+          servedBy: step.servedBy,
+          ...(step.fallbackFrom ? { fallbackFrom: step.fallbackFrom } : {}),
+        });
+      }
       const responseMessages = toJsonSafe(
         step.responseMessages
       ) as ModelMessage[];
@@ -780,7 +878,7 @@ export async function runTaskSlice(
         !(await save(
           fillCopy(copy.taskStepModel, {
             n: cp.modelCalls,
-            model: task.modelId ?? "default",
+            model: step.servedBy ?? task.modelId ?? "default",
           })
         ))
       ) {
@@ -801,6 +899,8 @@ export async function runTaskSlice(
       })
       .catch(() => null);
     throw err;
+  } finally {
+    clearInterval(cancelWatch);
   }
 }
 

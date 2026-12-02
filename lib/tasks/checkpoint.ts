@@ -42,6 +42,11 @@ export type TaskCheckpoint = {
   preApproved?: boolean;
   /** Child task ids whose results were already handed to the model. */
   reportedChildren?: string[];
+  /**
+   * Phase 5: the lane that answered each successful model step (e.g.
+   * `gemini-4-neon`, `claude-haiku-5.5`, `mac-bridge`), in order.
+   */
+  servedBy?: string[];
 };
 
 export function initialCheckpoint(prompt: string): TaskCheckpoint {
