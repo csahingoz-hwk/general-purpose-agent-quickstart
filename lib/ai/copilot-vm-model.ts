@@ -300,17 +300,34 @@ function buildCopilotTurnPayload(
     prompt = `${prompt}\n\n${opts.prefetchedSearchContext}`;
   }
 
+  // The relay has no tool_choice field, so the AI SDK `toolChoice` is
+  // applied here: `none` sends no tools, `tool` sends only that tool, and
+  // `required` / `tool` add a directive to call it.
+  const choice = params.toolChoice;
   const tools: CopilotToolDeclaration[] = [];
-  for (const tool of params.tools ?? []) {
-    if (tool.type === "function" && tool.name !== "webSearch") {
-      tools.push({
-        name: tool.name,
-        description: tool.description ?? "",
-        parameters: tool.inputSchema,
-      });
+  if (choice?.type !== "none") {
+    for (const tool of params.tools ?? []) {
+      if (
+        tool.type === "function" &&
+        tool.name !== "webSearch" &&
+        (choice?.type !== "tool" || choice.toolName === tool.name)
+      ) {
+        tools.push({
+          name: tool.name,
+          description: tool.description ?? "",
+          parameters: tool.inputSchema,
+        });
+      }
     }
   }
-  if (opts?.exposeWebSearchTool) {
+  if (choice?.type === "required" && tools.length > 0) {
+    systemBlocks.push(
+      "You must call at least one of the provided tools in this reply."
+    );
+  } else if (choice?.type === "tool" && tools.length > 0) {
+    systemBlocks.push(`Call the tool \`${choice.toolName}\` now.`);
+  }
+  if (opts?.exposeWebSearchTool && choice?.type !== "none") {
     systemBlocks.push(COPILOT_MIXED_SEARCH_DIRECTIVE);
     tools.push({
       name: "webSearch",
@@ -657,6 +674,15 @@ export function createCopilotHaikuVmAdapter(deps?: {
     async doStream(params) {
       params.abortSignal?.throwIfAborted();
       assertNoKornFerryDataForGoogle(params.prompt);
+      if (
+        params.tools?.some(
+          (t) =>
+            t.type !== "function" &&
+            !(t.type === "provider" && t.id === WEB_SEARCH_TOOL_ID)
+        )
+      ) {
+        throw new ModelFailure("tool");
+      }
 
       const wantsSearch = hasWebSearchTool(params.tools);
       const hasOtherFunctions = hasNonSearchFunctionTool(params.tools);
