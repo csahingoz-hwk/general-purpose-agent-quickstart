@@ -32,6 +32,10 @@ export async function proxy(request: NextRequest) {
     pathname === "/api/cron/tick" ||
     (request.method === "POST" && pathname === "/api/tasks/run") ||
     pathname === "/api/telegram-webhook" ||
+    // Phase 5: preview/dev-only routing self-test; 404 in production and
+    // HMAC-signed with MAC_BRIDGE_SECRET (path-bound, skew, nonce).
+    (request.method === "POST" &&
+      pathname === "/api/internal/routing-selftest") ||
     (request.method === "POST" && pathname.startsWith("/api/webhooks/")) ||
     (request.method === "GET" &&
       /^\/share\/[a-zA-Z0-9_-]{24,128}$/.test(pathname))

@@ -368,6 +368,8 @@ const NON_SESSION_ROUTES: Record<string, string> = {
   "app/api/telegram-webhook/route.ts":
     "webhook secret + linked chat + isOwnerIdentity",
   "app/api/webhooks/[source]/route.ts": "per-source HMAC",
+  "app/api/internal/routing-selftest/route.ts":
+    "404 outside preview/local dev + MAC_BRIDGE_SECRET HMAC (path-bound, 60 s skew, nonce)",
   "app/memory-demo/api/chat/route.ts": "disabled (503)",
 };
 
