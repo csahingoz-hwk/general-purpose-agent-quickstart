@@ -24,11 +24,14 @@ import {
   formatTurnToolFailuresBlock,
   resolveLiveCapabilityManifest,
 } from "@/lib/ai/capability-manifest";
-import { isPickable, normalizeEffort } from "@/lib/ai/catalog";
+import {
+  isPickable,
+  macBridgeTargetFor,
+  normalizeEffort,
+} from "@/lib/ai/catalog";
 import { detectAskedUnavailableModel } from "@/lib/ai/catalog/ask";
 import {
   computeModelAvailability,
-  isMacModelBridgeOnline,
   resolveUnavailableChoice,
 } from "@/lib/ai/catalog/availability";
 import {
@@ -73,9 +76,11 @@ import { createMultiSearchRecoveryStream } from "@/lib/ai/multi-search-fallback"
 import { systemPrompt } from "@/lib/ai/prompts";
 import { getLanguageModel } from "@/lib/ai/providers";
 import {
-  COPILOT_HAIKU,
   copilotFallbackEnabled,
+  crossProviderFallbackLanes,
   isPremiumModel,
+  MAC_BRIDGE,
+  macBridgeFallbackEnabled,
   premiumModels,
   webSearchLane,
 } from "@/lib/ai/routing/catalog";
@@ -154,6 +159,7 @@ import { ChatbotError } from "@/lib/errors";
 import { prepareMessagesWithAttachments } from "@/lib/files/parse-attachment";
 import { textLocale } from "@/lib/fixtures";
 import { isMacBridgeConfigured } from "@/lib/mac-bridge/client";
+import { bridgeHealth } from "@/lib/mac-bridge/http-bridge";
 import { isMediaStudioEnabled } from "@/lib/media/media-studio";
 import {
   areMemoryFactsSemanticallyEquivalent,
@@ -314,12 +320,21 @@ export async function POST(request: Request) {
       return new ChatbotError("offline:model_setup").toResponse();
     }
     // Phase 3: the chat's model choice (§5.2). A catalogue entry that can't
-    // run right now (Mac lanes before Phase 5) falls back at once to Auto
-    // with a visible note (§5.4 rule 3); the owner's pick stays saved.
+    // run right now (a Mac lane while the Mac mini is asleep) falls back at
+    // once to Auto with a visible note (§5.4 rule 3); the owner's pick stays
+    // saved. Phase 5: Mac lanes run through the signed bridge (owner-only:
+    // this route already requires the owner session). Health is checked
+    // only when a Mac lane is picked (4 s max, cached ~30 s).
+    const macBridgeConfigured = macBridgeFallbackEnabled();
+    const macBridgeOnline =
+      macBridgeConfigured && macBridgeTargetFor(selectedChatModel)
+        ? (await bridgeHealth().catch(() => null))?.online === true
+        : false;
     const catalogAvailability = computeModelAvailability({
       vertexReady: availability.status === "ready",
       copilotReady: copilotFallbackEnabled(),
-      macBridgeOnline: isMacModelBridgeOnline(),
+      macBridgeOnline,
+      macBridgeConfigured,
     });
     const unavailableChoice = resolveUnavailableChoice(
       selectedChatModel,
@@ -336,13 +351,18 @@ export async function POST(request: Request) {
     const savedEffort = savedModelId
       ? normalizeEffort(savedModelId, selectedEffort)
       : null;
-    const resolvedRequestedModel =
-      choiceId === AUTO_ROUTING_MODEL_ID
+    const macBridgeTarget = unavailableChoice
+      ? null
+      : macBridgeTargetFor(choiceId);
+    const resolvedRequestedModel = macBridgeTarget
+      ? MAC_BRIDGE
+      : choiceId === AUTO_ROUTING_MODEL_ID
         ? "defaultModelId" in availability && availability.defaultModelId
           ? availability.defaultModelId
           : (availability.models[0]?.id ?? "")
         : choiceId;
     if (
+      !macBridgeTarget &&
       !availability.models.some((model) => model.id === resolvedRequestedModel)
     ) {
       return new ChatbotError("bad_request:api").toResponse();
@@ -876,7 +896,7 @@ export async function POST(request: Request) {
       : FALLBACK_REQUEST_BUDGET;
     const availablePremium = [
       ...availability.models.map((model) => model.id).filter(isPremiumModel),
-      ...(copilotFallbackEnabled() ? [COPILOT_HAIKU] : []),
+      ...crossProviderFallbackLanes(),
     ];
     const execution: InferenceSession = {
       ledger: createUsageLedger(session.user.id, message?.id ?? generateUUID()),
@@ -886,6 +906,7 @@ export async function POST(request: Request) {
       fallbackUsed: false,
       activeModelId: isPremiumModel(chatModel) ? chatModel : undefined,
       memoryTurnState: createMemoryTurnState(explicitSavedFact),
+      ...(macBridgeTarget ? { macBridgeTarget } : {}),
     };
 
     // Whole-turn deadline. Its abort is reported as the named `deadline` error

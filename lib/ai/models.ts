@@ -52,6 +52,7 @@ const MODEL_DISPLAY_NAMES: Record<string, string> = {
   "gemini-4-neon": "Gemini 4 Neon",
   "claude-haiku-5.5": "Claude Haiku 5.5",
   "claude-haiku-4.5": "Claude Haiku 4.5",
+  "mac-bridge": "Mac mini",
 };
 
 export function getModelDisplayName(modelId: string): string {

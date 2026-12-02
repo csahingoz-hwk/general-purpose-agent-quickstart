@@ -115,6 +115,8 @@ test("chat runs only on the Vertex Gemini 4 lanes and the Copilot Haiku fallback
     "claude-haiku-5.5",
     "gemini-4-hydrogen",
     "gemini-4-neon",
+    // Phase 5: the owner's Mac mini CLIs (subscription, $0 cash).
+    "mac-bridge",
   ]);
   assert.deepEqual(
     chatModels.map((m) => m.id),

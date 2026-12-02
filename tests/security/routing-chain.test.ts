@@ -115,6 +115,8 @@ test("Gemini 4 Hydrogen is the default; the catalogue holds only the Vertex and 
     "claude-haiku-5.5",
     "gemini-4-hydrogen",
     "gemini-4-neon",
+    // Phase 5: the owner's Mac mini CLIs (subscription, $0 cash).
+    "mac-bridge",
   ]);
   for (const entry of Object.values(premiumModels)) {
     assert.equal(
@@ -185,7 +187,7 @@ test("fallback policy excludes billing, shared rates, cancellation, auth, contex
     "billing"
   );
 });
-test("successful bilingual Hydrogen response never invokes Haiku; a transient failure retries Hydrogen once, then falls back once", async () => {
+test("successful bilingual Hydrogen response never invokes Haiku; a 503 goes straight to Haiku (Phase 5: no same-model retry when a backup lane exists)", async () => {
   const f = fixture();
   const selected: string[] = [];
   const model = createRoutedModel(HYDROGEN, f.session, (id) => {
@@ -208,14 +210,14 @@ test("successful bilingual Hydrogen response never invokes Haiku; a transient fa
       { retryDelayMs: 0 }
     )
   );
-  // Adapters are created once per model; the call ledger shows the retry.
+  // Adapters are created once per model; no same-model retry before Haiku.
   assert.deepEqual(fallback, [HYDROGEN, COPILOT_HAIKU]);
   assert.deepEqual(
     g.calls.map((call) => call.model),
-    [HYDROGEN, HYDROGEN, COPILOT_HAIKU]
+    [HYDROGEN, COPILOT_HAIKU]
   );
-  assert.equal(g.calls[2].fallbackReason, "transient");
-  assert.equal(g.settled[2].usage, usage);
+  assert.equal(g.calls[1].fallbackReason, "transient");
+  assert.equal(g.settled[1].usage, usage);
   assert.equal(result.filter((p) => p.type === "text-delta").length, 1);
   await assert.rejects(
     collect(

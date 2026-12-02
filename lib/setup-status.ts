@@ -1,3 +1,4 @@
+import type { RoutingFallbackStatus } from "@/lib/ai/routing/fallback-status";
 import type { VertexCloudBillingStatus } from "@/lib/billing/vertex-cloud-usage";
 import {
   FIRECRAWL_KEY_CREATE_URL,
@@ -43,6 +44,8 @@ export type SetupStatusPayload = {
   googleSignInReady: boolean;
   githubOAuthReady: boolean;
   vaultReady: boolean;
+  /** Phase 5: backup chain readiness (names and booleans only). */
+  routing?: RoutingFallbackStatus;
 };
 
 export type SetupStatusProbes = {

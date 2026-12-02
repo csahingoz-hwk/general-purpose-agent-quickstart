@@ -2,7 +2,10 @@ import "server-only";
 import { after } from "next/server";
 import { getRequestModelAvailability } from "@/lib/ai/model-runtime";
 import { getLanguageModel } from "@/lib/ai/providers";
-import { isPremiumModel } from "@/lib/ai/routing/catalog";
+import {
+  crossProviderFallbackLanes,
+  isPremiumModel,
+} from "@/lib/ai/routing/catalog";
 import { createUsageLedger } from "@/lib/ai/routing/ledger";
 import { inferenceSession } from "@/lib/ai/routing/session";
 import { recordRoutineOutcome } from "@/lib/cron/claim";
@@ -95,7 +98,14 @@ export function createProductionExecutorDeps(opts?: {
       const availability = await getRequestModelAvailability();
       const execution = {
         ledger: createUsageLedger(args.task.userId, args.task.id),
-        available: availability.models.map((m) => m.id).filter(isPremiumModel),
+        // Phase 5: the same backup lanes as the chat route. Before this, the
+        // executor never listed Copilot, so a Vertex 429 could not fall back.
+        available: [
+          ...new Set([
+            ...availability.models.map((m) => m.id).filter(isPremiumModel),
+            ...crossProviderFallbackLanes(),
+          ]),
+        ],
         exposed: false,
         toolBoundary: false,
         fallbackUsed: false,

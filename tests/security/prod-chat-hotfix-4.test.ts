@@ -267,7 +267,7 @@ test("Bug 1: Firecrawl setup item reflects live FIRECRAWL_API_KEY, hides 2-step 
 // preserve cause diagnostics, automatically retry/fallback, and never trigger
 // bogus bare-Error logs or false "tamamlanamadı" cards when recovery succeeds
 // ---------------------------------------------------------------------------
-test("Bug 2: Hydrogen 429 RESOURCE_EXHAUSTED falls back to Neon (and Copilot Haiku if Neon also fails) without failing the turn", async () => {
+test("Bug 2: Hydrogen 429 RESOURCE_EXHAUSTED falls back to Neon only without a backup lane; with Copilot it goes straight to Copilot Haiku (Phase 5)", async () => {
   const question = "Hangi araçların şu an çalışıyor, hangisi çalışmıyor?";
 
   // 1) Hydrogen 429 with [HYDROGEN, NEON] (no Copilot) -> falls back to Neon and succeeds
@@ -319,7 +319,9 @@ test("Bug 2: Hydrogen 429 RESOURCE_EXHAUSTED falls back to Neon (and Copilot Hai
     assert.doesNotMatch(text, /tamamlanamadı/i);
   }
 
-  // 2) Hydrogen 429 + Neon 429 with [HYDROGEN, NEON, COPILOT_HAIKU] -> chains to Copilot Haiku and succeeds
+  // 2) Hydrogen 429 with [HYDROGEN, NEON, COPILOT_HAIKU] -> straight to
+  // Copilot Haiku. Phase 5: the sibling Gemini shares the Vertex quota
+  // (1 Dec pass: both 429), so it is not tried before the cross-provider lane.
   {
     const { session, fallbacks } = makeSession([HYDROGEN, NEON, COPILOT_HAIKU]);
     const attempted: string[] = [];
@@ -362,9 +364,9 @@ test("Bug 2: Hydrogen 429 RESOURCE_EXHAUSTED falls back to Neon (and Copilot Hai
     );
 
     const text = await readStreamText(routed, question);
-    assert.deepEqual(attempted, [HYDROGEN, NEON, COPILOT_HAIKU]);
+    assert.deepEqual(attempted, [HYDROGEN, COPILOT_HAIKU]);
     assert.equal(session.activeModelId, COPILOT_HAIKU);
-    assert.equal(fallbacks.length, 2);
+    assert.equal(fallbacks.length, 1);
     assert.match(text, /Copilot yedek/);
   }
 });

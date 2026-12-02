@@ -1,3 +1,4 @@
+import { isHttpBridgeConfigured } from "../../mac-bridge/http-bridge";
 import { isCopilotFallbackConfigured } from "../copilot-vm-model";
 import { isVertexWifConfigured } from "../vertex-auth";
 
@@ -53,6 +54,18 @@ export const premiumModels = {
     inferenceBudget: 65_536,
     outputLimit: 8192,
   },
+  // Phase 5: the owner's Mac mini CLIs (claude / codex / agy) through the
+  // signed HTTPS bridge, on the owner's own subscriptions ($0 cash). Plain
+  // model, no tools. The bridge trims the prompt to its 20k-char limit.
+  "mac-bridge": {
+    input: 0,
+    cached: 0,
+    cacheWrite: 0,
+    output: 0,
+    contextWindow: 200_000,
+    inferenceBudget: 65_536,
+    outputLimit: 16_384,
+  },
 } as const;
 
 export type PremiumModelId = keyof typeof premiumModels;
@@ -69,6 +82,7 @@ export const WEB_SEARCH_TOOL_ID = "google.vertex_search";
 export const HYDROGEN = "gemini-4-hydrogen" as const;
 export const NEON = "gemini-4-neon" as const;
 export const COPILOT_HAIKU = "claude-haiku-5.5" as const;
+export const MAC_BRIDGE = "mac-bridge" as const;
 
 export function isPremiumModel(id: string): id is PremiumModelId {
   return Object.hasOwn(premiumModels, id);
@@ -79,11 +93,34 @@ export function isVertexModel(id: string): id is VertexModelId {
 export function isCopilotFallbackModel(id: string): id is typeof COPILOT_HAIKU {
   return id === COPILOT_HAIKU;
 }
+export function isMacBridgeModel(id: string): id is typeof MAC_BRIDGE {
+  return id === MAC_BRIDGE;
+}
+/** A lane on a different provider/quota than Vertex (Copilot, Mac mini). */
+export function isCrossProviderLane(id: string): boolean {
+  return id === COPILOT_HAIKU || id === MAC_BRIDGE;
+}
 export function vertexEnabled() {
   return isVertexWifConfigured();
 }
 export function copilotFallbackEnabled() {
   return isCopilotFallbackConfigured();
+}
+/** MAC_BRIDGE_URL + MAC_BRIDGE_SECRET (+ APP_OWNER_EMAIL) are configured. */
+export function macBridgeFallbackEnabled() {
+  return isHttpBridgeConfigured();
+}
+
+/**
+ * Backup lanes added to every inference session (chat, background executor,
+ * Telegram, voice hand-off), in chain order: Copilot Claude Haiku, then the
+ * Mac mini bridge. One list so every surface falls back the same way.
+ */
+export function crossProviderFallbackLanes(): PremiumModelId[] {
+  return [
+    ...(copilotFallbackEnabled() ? [COPILOT_HAIKU] : []),
+    ...(macBridgeFallbackEnabled() ? [MAC_BRIDGE] : []),
+  ];
 }
 
 /**

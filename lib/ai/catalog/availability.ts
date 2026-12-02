@@ -10,6 +10,7 @@ import {
   type Effort,
   type Lane,
   laneConnectHref,
+  MAC_MINI_ID,
   MODEL_CATALOG,
   type ModelEntry,
   type ModelSurface,
@@ -32,6 +33,11 @@ export type LaneFlags = {
    * exist before Phase 5, so callers pass false today.
    */
   macBridgeOnline: boolean;
+  /**
+   * Phase 5: MAC_BRIDGE_URL + MAC_BRIDGE_SECRET are set. The single
+   * "Mac mini (Claude / Codex / Antigravity)" row is only listed when true.
+   */
+  macBridgeConfigured?: boolean;
 };
 
 export type ModelAvailabilityEntry = {
@@ -67,7 +73,9 @@ function reasonFor(
 export function computeModelAvailability(
   flags: LaneFlags
 ): ModelAvailabilityEntry[] {
-  return MODEL_CATALOG.map((entry) => {
+  return MODEL_CATALOG.filter(
+    (entry) => entry.id !== MAC_MINI_ID || flags.macBridgeConfigured === true
+  ).map((entry) => {
     const reason = reasonFor(entry, flags);
     // "fallback_only" is informational: the entry works, but only as the
     // automatic fallback, so it is never selectable.
@@ -115,7 +123,10 @@ export function resolveUnavailableChoice(
   };
 }
 
-/** Phase 3: the Mac bridge (Phase 5) does not exist yet. */
+/**
+ * Phase 3 placeholder kept for callers without a health check. Phase 5
+ * callers pass the live bridge health (`lib/mac-bridge/http-bridge.ts`).
+ */
 export function isMacModelBridgeOnline(): boolean {
   return false;
 }

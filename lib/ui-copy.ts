@@ -423,7 +423,7 @@ const en = {
   replyErrorTruncated: "This reply reached the model's maximum output length.",
   replyErrorEmptyReply: "The model returned an empty reply.",
   replyErrorBridgeOffline:
-    "The Mac mini bridge is offline, so this reply couldn't finish.",
+    "Your Mac mini looks asleep or offline — I couldn't reach it.",
   replyErrorUnknown:
     "Couldn't finish this reply right now. Your message is saved — tap Retry response below to try again.",
   replyErrorWorkBoundary:
@@ -641,7 +641,8 @@ const en = {
   skills_saved: "Skill saved to library.",
   skills_saveFailed: "Could not save skill.",
   modelUnavailableBadge: "{model} needs the Mac mini — answered by {used}",
-  modelCopilotFallbackBadge: "{model} · Copilot backup",
+  modelCopilotFallbackBadge: "Answered by {model} (Copilot backup)",
+  modelMacBridgeFallbackBadge: "Answered by {model} (backup)",
   modelConnectCardTitle: "{model} isn't available right now",
   modelConnectCardBody_needs_mac:
     "{model} runs only through your own subscription on the Mac mini, and the Mac mini link isn't set up yet. Until then I answer with Gemini on Google Cloud.",
@@ -1402,7 +1403,7 @@ const tr: UiCopy = {
   replyErrorTruncated: "Bu yanıt modelin en uzun çıktı sınırına ulaştı.",
   replyErrorEmptyReply: "Model boş bir yanıt döndürdü.",
   replyErrorBridgeOffline:
-    "Mac mini köprüsü çevrimdışı, bu yüzden yanıt tamamlanamadı.",
+    "Mac mini'n uykuda ya da çevrimdışı görünüyor — ona ulaşamadım.",
   replyErrorUnknown:
     "Yanıt şu anda tamamlanamadı. Mesajın kayıtlı — yeniden denemek için aşağıdaki düğmeye dokun.",
   replyErrorWorkBoundary:
@@ -1627,7 +1628,8 @@ const tr: UiCopy = {
   skills_saved: "Beceri kitaplığa kaydedildi.",
   skills_saveFailed: "Beceri kaydedilemedi.",
   modelUnavailableBadge: "{model} için Mac mini gerekli — {used} yanıtladı",
-  modelCopilotFallbackBadge: "{model} · Copilot yedeği",
+  modelCopilotFallbackBadge: "{model} yanıtladı (Copilot yedeği)",
+  modelMacBridgeFallbackBadge: "{model} yanıtladı (yedek)",
   modelConnectCardTitle: "{model} şu an kullanılamıyor",
   modelConnectCardBody_needs_mac:
     "{model} yalnızca Mac mini'deki kendi aboneliğinizle çalışır ve Mac mini bağlantısı henüz kurulmadı. O zamana kadar Google Cloud'daki Gemini ile yanıtlıyorum.",

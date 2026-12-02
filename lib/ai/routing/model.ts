@@ -9,7 +9,10 @@ import {
   COPILOT_HAIKU,
   HYDROGEN,
   isCopilotFallbackModel,
+  isCrossProviderLane,
+  isMacBridgeModel,
   isVertexModel,
+  MAC_BRIDGE,
   NEON,
   type PremiumModelId,
   premiumModels,
@@ -21,9 +24,9 @@ import {
   type Failure,
   failureKind,
   ModelFailure,
-  mayFallback,
   mayFallbackBetweenVertexModels,
-  mayFallbackFromVertexToCopilot,
+  mayFallbackCrossProvider,
+  mayFallbackToSiblingVertex,
   mayRetryVertexSameModel,
   type SafeErrorDiagnostic,
   safeErrorDiagnostic,
@@ -99,36 +102,27 @@ export function createRoutedModel(
     failure: Failure = "transient",
     visited?: Set<PremiumModelId>
   ): PremiumModelId | null {
-    // Owner chain: Gemini 4 Hydrogen -> Neon (escalation & separate Vertex 429 quota pool)
-    // -> Copilot Claude Haiku 5.5 (fallback ONLY on Vertex failure/timeout via Cloud VM bridge).
-    if (model === HYDROGEN) {
-      if (
-        failure === "rate" &&
-        session.available.includes(NEON) &&
-        !visited?.has(NEON)
-      ) {
-        return NEON;
-      }
-      return session.available.includes(COPILOT_HAIKU) &&
-        !visited?.has(COPILOT_HAIKU)
-        ? COPILOT_HAIKU
-        : null;
-    }
-    if (model === NEON) {
-      if (
-        session.available.includes(COPILOT_HAIKU) &&
-        !visited?.has(COPILOT_HAIKU)
-      ) {
-        return COPILOT_HAIKU;
-      }
-      if (
-        failure === "rate" &&
-        session.available.includes(HYDROGEN) &&
-        !visited?.has(HYDROGEN)
-      ) {
-        return HYDROGEN;
-      }
+    // Phase 5 chain: chosen Vertex model -> Copilot Claude Haiku (Cloud VM)
+    // -> Mac mini bridge -> (last resort) the other Gemini model on Vertex.
+    // Hydrogen and Neon share one Google quota (1 Dec: both 429
+    // RESOURCE_EXHAUSTED), so a 429 never tries the sibling Gemini first.
+    const usable = (id: PremiumModelId) =>
+      id !== model && session.available.includes(id) && !visited?.has(id);
+    // An explicit Mac mini choice reports its own named error (no silent swap).
+    if (isMacBridgeModel(model) && model === initial) {
       return null;
+    }
+    for (const lane of [COPILOT_HAIKU, MAC_BRIDGE] as const) {
+      if (usable(lane)) {
+        return lane;
+      }
+    }
+    if (failure === "rate" || failure === "transient") {
+      for (const sibling of [HYDROGEN, NEON] as const) {
+        if (usable(sibling)) {
+          return sibling;
+        }
+      }
     }
     return null;
   }
@@ -163,6 +157,10 @@ export function createRoutedModel(
     return {
       ...params,
       maxOutputTokens,
+      // The Mac mini lane is a plain model: no tools are offered at all.
+      ...(isMacBridgeModel(model)
+        ? { tools: undefined, toolChoice: undefined }
+        : {}),
       providerOptions: {
         openai: { reasoningEffort: safeEffort },
       },
@@ -220,12 +218,18 @@ export function createRoutedModel(
         hasConsequentialToolInPrompt(params.prompt)
       : session.toolBoundary;
 
-    // On Vertex models, automatically retry ONCE on brief transient errors
-    // (or on 429 rate limits when no separate quota pool / fallback lane is available).
-    // Permanent errors (400 INVALID_ARGUMENT, auth, billing, safety, work_boundary)
-    // and long timeouts are never retried in a loop.
+    const crossTarget = target !== null && isCrossProviderLane(target);
+
+    // On Vertex models, retry the SAME model once only when no cross-provider
+    // lane can take over (brief transient errors, or a 429 with nowhere else
+    // to go). With Copilot / the Mac mini available, a 429, 5xx or timeout
+    // goes straight there instead. Permanent errors (400 INVALID_ARGUMENT,
+    // auth, billing, safety, work_boundary) and timeouts are never retried.
     if (
       isVertexModel(model) &&
+      !crossTarget &&
+      // Once a backup lane was tried, the chain is exhausted: no extra retry.
+      ![...visited].some(isCrossProviderLane) &&
       mayRetryVertexSameModel({
         error,
         failure,
@@ -243,36 +247,45 @@ export function createRoutedModel(
     const allowed =
       target !== null &&
       !visited.has(target) &&
-      (isVertexModel(model) && isVertexModel(target)
-        ? mayFallbackBetweenVertexModels({
+      (crossTarget
+        ? mayFallbackCrossProvider({
             failure,
             exposed: vertexStepExposed,
             toolBoundary: vertexToolBoundary,
+            used: false,
             available: true,
             cancelled,
           })
-        : isVertexModel(model) && target === COPILOT_HAIKU
-          ? mayFallbackFromVertexToCopilot({
+        : isVertexModel(model) && isVertexModel(target)
+          ? mayFallbackBetweenVertexModels({
               failure,
               exposed: vertexStepExposed,
               toolBoundary: vertexToolBoundary,
-              used: false,
               available: true,
               cancelled,
             })
-          : mayFallback({
+          : mayFallbackToSiblingVertex({
               failure,
-              exposed: session.exposed,
-              toolBoundary: session.toolBoundary,
-              used: session.fallbackUsed,
-              available: true,
+              exposed: vertexStepExposed,
+              toolBoundary: vertexToolBoundary,
               cancelled,
             }));
     if (!allowed || !target) {
-      throw new ModelFailure(failure, {
-        statusCode: diag.statusCode,
-        upstreamCode: diag.code,
-        upstreamName: diag.name,
+      // After backups also failed, report the PRIMARY failure (e.g. the
+      // Vertex 429), not the last backup's (e.g. "Mac mini offline").
+      const reportPrimary =
+        visited.size > 1 &&
+        primaryFailure !== undefined &&
+        (failure === "transient" ||
+          failure === "unavailable" ||
+          failure === "rate" ||
+          failure === "auth" ||
+          failure === "billing");
+      const reported = reportPrimary && primaryFailure ? primaryFailure : diag;
+      throw new ModelFailure(reportPrimary ? reported.kind : failure, {
+        statusCode: reported.statusCode,
+        upstreamCode: reported.code,
+        upstreamName: reported.name,
         primaryDiagnostic: primaryFailure,
       });
     }

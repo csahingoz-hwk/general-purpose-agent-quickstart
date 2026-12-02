@@ -6,7 +6,11 @@ import { assertChatModelAllowed } from "@/lib/ai/google-models";
 import { getRequestModelAvailability } from "@/lib/ai/model-runtime";
 import { systemPrompt } from "@/lib/ai/prompts";
 import { getLanguageModel } from "@/lib/ai/providers";
-import { HYDROGEN, isPremiumModel } from "@/lib/ai/routing/catalog";
+import {
+  crossProviderFallbackLanes,
+  HYDROGEN,
+  isPremiumModel,
+} from "@/lib/ai/routing/catalog";
 import { createUsageLedger } from "@/lib/ai/routing/ledger";
 import {
   type InferenceSession,
@@ -248,7 +252,13 @@ async function runAssistantTurn(opts: {
 
   const execution: InferenceSession = {
     ledger: createUsageLedger(opts.userId, crypto.randomUUID()),
-    available: availableIds.filter(isPremiumModel),
+    // Phase 5: the same backup lanes as the chat route (Copilot, Mac mini).
+    available: [
+      ...new Set([
+        ...availableIds.filter(isPremiumModel),
+        ...crossProviderFallbackLanes(),
+      ]),
+    ],
     exposed: false,
     toolBoundary: false,
     fallbackUsed: false,

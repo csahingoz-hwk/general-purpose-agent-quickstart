@@ -7,11 +7,7 @@ import {
 import type { Session } from "next-auth";
 import { selectToolsWithRanking } from "@/lib/ai/context/select-tools";
 import { systemPrompt } from "@/lib/ai/prompts";
-import {
-  COPILOT_HAIKU,
-  copilotFallbackEnabled,
-  HYDROGEN,
-} from "@/lib/ai/routing/catalog";
+import { crossProviderFallbackLanes, HYDROGEN } from "@/lib/ai/routing/catalog";
 import { createUsageLedger } from "@/lib/ai/routing/ledger";
 import {
   type InferenceSession,
@@ -294,10 +290,7 @@ export async function executeVoiceTextAgentHandoff(opts: {
       .join("\n\n"),
   })}\n\n## Voice Handoff Output Rule\nYour final reply will be spoken aloud on a live voice call (${detectedLocale === "tr" ? "Turkish" : "English"}): keep it warm, plain-spoken, 1–3 concise sentences, with zero markdown or raw URLs.`;
 
-  const availableModels = [
-    HYDROGEN,
-    ...(copilotFallbackEnabled() ? [COPILOT_HAIKU] : []),
-  ];
+  const availableModels = [HYDROGEN, ...crossProviderFallbackLanes()];
   const execution: InferenceSession = {
     ledger: createUsageLedger(opts.userId, userMessage.id),
     available: availableModels,

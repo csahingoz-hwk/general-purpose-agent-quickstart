@@ -999,12 +999,18 @@ const PurePreviewMessage = ({
               ? fillCopy(copy.modelCopilotFallbackBadge, {
                   model: modelUsed.modelName,
                 })
-              : modelUsed.unavailableReason && fallbackFromName
-                ? fillCopy(copy.modelUnavailableBadge, {
-                    model: fallbackFromName,
-                    used: modelUsed.modelName,
+              : modelUsed.isFallback &&
+                  modelUsed.modelId === "mac-bridge" &&
+                  !modelUsed.unavailableReason
+                ? fillCopy(copy.modelMacBridgeFallbackBadge, {
+                    model: modelUsed.modelName,
                   })
-                : modelUsed.modelName}
+                : modelUsed.unavailableReason && fallbackFromName
+                  ? fillCopy(copy.modelUnavailableBadge, {
+                      model: fallbackFromName,
+                      used: modelUsed.modelName,
+                    })
+                  : modelUsed.modelName}
           </span>
         </div>
       )}

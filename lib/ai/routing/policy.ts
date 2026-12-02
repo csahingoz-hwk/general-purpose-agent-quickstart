@@ -467,3 +467,33 @@ export function mayFallbackFromVertexToCopilot({
     failure !== "spend"
   );
 }
+
+/**
+ * Phase 5: any cross-provider step (Vertex -> Copilot, Vertex/Copilot -> Mac
+ * mini). Same rule as Vertex -> Copilot: only before any text or tool output
+ * of this step, never on cancel, the work boundary, context, tool or spend.
+ */
+export const mayFallbackCrossProvider = mayFallbackFromVertexToCopilot;
+
+/**
+ * Last resort after the cross-provider lanes: the other Gemini model on
+ * Vertex (it shares the quota, so it is never tried first on a 429).
+ */
+export function mayFallbackToSiblingVertex({
+  failure,
+  exposed,
+  toolBoundary,
+  cancelled,
+}: {
+  failure: Failure;
+  exposed: boolean;
+  toolBoundary: boolean;
+  cancelled: boolean;
+}): boolean {
+  return (
+    !cancelled &&
+    !exposed &&
+    !toolBoundary &&
+    (failure === "rate" || failure === "transient")
+  );
+}

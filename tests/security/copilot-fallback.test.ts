@@ -330,8 +330,10 @@ test("Double failure (Vertex fails AND Copilot fails) surfaces clean error and p
     caught = err;
   }
   assert.ok(caught instanceof Error);
-  assert.deepEqual(attempted, [HYDROGEN, COPILOT_HAIKU]);
-  assert.equal(fallbacks.length, 1);
+  // Phase 5: Vertex -> Copilot first; the sibling Gemini (Neon) is only the
+  // last resort after the cross-provider lane also failed.
+  assert.deepEqual(attempted, [HYDROGEN, COPILOT_HAIKU, NEON]);
+  assert.equal(fallbacks.length, 2);
 
   const uiError = safeModelError(caught, "Hello there");
   // Phase 1: a double provider failure is the named provider_unavailable error.

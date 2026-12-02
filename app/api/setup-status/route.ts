@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/app/(auth)/auth";
 import { clearLiveCapabilityManifestCache } from "@/lib/ai/capability-manifest";
-import { isMacModelBridgeOnline } from "@/lib/ai/catalog/availability";
 import { isCopilotTokenConfigured } from "@/lib/ai/copilot-vm-model";
 import { vertexEnabled } from "@/lib/ai/routing/catalog";
+import { buildRoutingFallbackStatus } from "@/lib/ai/routing/fallback-status";
 import { isOwnerSession } from "@/lib/auth/require-owner";
 import {
   buildBudgetAlertUrl,
@@ -27,6 +27,10 @@ import { hasStoredGoogleConnection } from "@/lib/connectors/google-vault-auth";
 import { isRoutinesEnabled } from "@/lib/cron/routine-presets";
 import { isGoogleSignInConfigured } from "@/lib/google-owner";
 import { isMacBridgeConfigured } from "@/lib/mac-bridge/client";
+import {
+  bridgeHealth,
+  isHttpBridgeConfigured,
+} from "@/lib/mac-bridge/http-bridge";
 import { pingRedis } from "@/lib/ratelimit";
 import {
   buildSetupHub,
@@ -66,6 +70,13 @@ export async function GET(request: Request) {
 
   const userId = session.user.id;
   const forceRefresh = new URL(request.url).searchParams.get("refresh") === "1";
+
+  // Phase 5 Mac mini bridge: signed /health, 4 s timeout, cached ~30 s.
+  const macHttpBridgeConfigured = isHttpBridgeConfigured();
+  const macHealth = macHttpBridgeConfigured
+    ? await bridgeHealth({ force: forceRefresh }).catch(() => null)
+    : null;
+  const macModelBridgeOnline = Boolean(macHealth?.online);
 
   const payload = await resolveSetupStatusWithLiveEnv<SetupStatusPayload>({
     userId,
@@ -146,6 +157,12 @@ export async function GET(request: Request) {
       const copilotTokenReady = isCopilotTokenConfigured();
       const copilotFallbackReady = cloudComputerReady && copilotTokenReady;
       const macBridgeReady = isMacBridgeConfigured();
+      const routing = buildRoutingFallbackStatus({
+        hasEnv: (name) => Boolean(process.env[name]?.trim()),
+        cloudComputerReady,
+        macBridgeConfigured: macHttpBridgeConfigured,
+        macHealth,
+      });
       const firecrawlReady = isFirecrawlConfigured();
 
       const storedNames = new Set(probes.storedSecretNames);
@@ -362,6 +379,39 @@ export async function GET(request: Request) {
           actionKind: "none",
         },
         {
+          id: "model_fallback_copilot",
+          label: "Backup model: Claude Haiku (GitHub Copilot)",
+          summary: copilotFallbackReady
+            ? "Ready — answers automatically when Google Vertex is rate-limited, overloaded or times out."
+            : `Not ready — missing: ${routing.copilot.missing.join(", ") || "Cloud VM relay"}. Without it a Vertex 429 has no Copilot backup.`,
+          status: copilotFallbackReady ? "ready" : "action_needed",
+          actionKind: "none",
+          variant: copilotFallbackReady ? "ready" : "missing_token",
+        },
+        {
+          id: "mac_bridge_http",
+          label: "Mac mini bridge (Claude / Codex / Antigravity)",
+          summary:
+            routing.macBridge.state === "online"
+              ? `Online — engines: ${
+                  Object.entries(routing.macBridge.engines)
+                    .filter(([, e]) => e?.installed)
+                    .map(([name]) => name)
+                    .join(", ") || "none detected"
+                }.`
+              : routing.macBridge.state === "offline"
+                ? "Configured, but the Mac mini looks asleep or offline."
+                : `Optional — set ${routing.macBridge.missing.join(", ")} to add the Mac mini as the last backup and a pickable model.`,
+          status:
+            routing.macBridge.state === "online"
+              ? "ready"
+              : routing.macBridge.state === "offline"
+                ? "action_needed"
+                : "optional",
+          actionKind: "none",
+          variant: routing.macBridge.state,
+        },
+        {
           id: "mac_bridge",
           label: "Mac mini Tailscale bridge (tmux)",
           summary: macBridgeReady
@@ -401,7 +451,7 @@ export async function GET(request: Request) {
         vertexReady,
         copilotReady: copilotFallbackReady,
         cloudComputerReady,
-        macModelBridgeOnline: isMacModelBridgeOnline(),
+        macModelBridgeOnline,
         macLegacyBridgeReady: macBridgeReady,
         redisReachable: redisReady,
         vaultReady: dbReady && vaultReady,
@@ -441,6 +491,7 @@ export async function GET(request: Request) {
         googleSignInReady,
         githubOAuthReady,
         vaultReady: dbReady && vaultReady,
+        routing,
       };
     },
   });

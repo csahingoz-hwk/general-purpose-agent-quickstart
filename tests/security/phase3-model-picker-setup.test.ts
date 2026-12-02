@@ -107,7 +107,12 @@ test("catalogue: effort normalisation per entry (Auto has none)", () => {
 
 test("/api/models: every entry has available/reason/connectHref; Mac lanes say 'Needs Mac mini' with a Devices link", () => {
   const entries = computeModelAvailability(ONLINE);
-  assert.equal(entries.length, MODEL_CATALOG.length);
+  // Phase 5: the single "Mac mini" row is listed only when the bridge is
+  // configured (MAC_BRIDGE_URL + MAC_BRIDGE_SECRET); every other row always.
+  assert.equal(
+    entries.length,
+    MODEL_CATALOG.filter((e) => e.id !== "mac-mini").length
+  );
   for (const entry of entries) {
     assert.ok(
       "available" in entry && "reason" in entry && "connectHref" in entry

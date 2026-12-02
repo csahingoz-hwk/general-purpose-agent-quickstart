@@ -1,12 +1,13 @@
 import { auth } from "@/app/(auth)/auth";
-import {
-  computeModelAvailability,
-  isMacModelBridgeOnline,
-} from "@/lib/ai/catalog/availability";
+import { computeModelAvailability } from "@/lib/ai/catalog/availability";
 import { getModelAvailability } from "@/lib/ai/model-runtime";
 import { getCapabilities } from "@/lib/ai/models";
-import { copilotFallbackEnabled } from "@/lib/ai/routing/catalog";
+import {
+  copilotFallbackEnabled,
+  macBridgeFallbackEnabled,
+} from "@/lib/ai/routing/catalog";
 import { isOwnerSession } from "@/lib/auth/require-owner";
+import { bridgeHealth } from "@/lib/mac-bridge/http-bridge";
 
 /**
  * Every catalogue entry with `available`, `reason` and `connectHref`
@@ -22,10 +23,17 @@ export async function GET() {
   const capabilities = Object.fromEntries(
     availability.models.map((model) => [model.id, allCapabilities[model.id]])
   );
+  // Phase 5: Mac mini rows are listed when the bridge is configured and
+  // available when its signed /health answers (4 s max, cached ~30 s).
+  const macBridgeConfigured = macBridgeFallbackEnabled();
+  const macBridgeOnline = macBridgeConfigured
+    ? (await bridgeHealth().catch(() => null))?.online === true
+    : false;
   const entries = computeModelAvailability({
     vertexReady: availability.status === "ready",
     copilotReady: copilotFallbackEnabled(),
-    macBridgeOnline: isMacModelBridgeOnline(),
+    macBridgeOnline,
+    macBridgeConfigured,
   });
   return Response.json(
     {

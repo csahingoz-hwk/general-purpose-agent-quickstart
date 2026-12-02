@@ -65,6 +65,10 @@ export const HYDROGEN_ID = "gemini-4-hydrogen" as const;
 export const NEON_ID = "gemini-4-neon" as const;
 export const CARBON_ID = "gemini-4-carbon" as const;
 export const COPILOT_HAIKU_ID = "claude-haiku-5.5" as const;
+/** Phase 5: one picker row for the Mac mini bridge (default Claude Sonnet). */
+export const MAC_MINI_ID = "mac-mini" as const;
+/** Runtime lane id for every Mac mini entry (lib/ai/routing/catalog.ts). */
+export const MAC_BRIDGE_RUNTIME_ID = "mac-bridge" as const;
 
 /** Gemini 4 single-segment output ceiling (model cards, verified 30 Nov 2026). */
 const GEMINI_4_OUTPUT = 65_536;
@@ -113,6 +117,23 @@ export const MODEL_CATALOG: readonly ModelEntry[] = [
     maxOutputTokens: GEMINI_4_OUTPUT,
     surfaces: ["chat", "task"],
     runtimeModelId: NEON_ID,
+  },
+  {
+    id: MAC_MINI_ID,
+    label: {
+      en: "Mac mini (Claude / Codex / Antigravity)",
+      tr: "Mac mini (Claude / Codex / Antigravity)",
+    },
+    lane: "mac-claude",
+    billing: "subscription",
+    payer: "claude_subscription",
+    runsOn: "mac",
+    capabilities: { tools: false, vision: false, longOutput: true },
+    efforts: [],
+    defaultEffort: null,
+    maxOutputTokens: null,
+    surfaces: ["chat"],
+    runtimeModelId: MAC_BRIDGE_RUNTIME_ID,
   },
   {
     id: "claude-opus-5.5",
@@ -253,6 +274,30 @@ export function laneConnectHref(lane: Lane): string {
     default:
       return "/setup#setup-mac_mini";
   }
+}
+
+/**
+ * Mac mini bridge target (engine + allowlisted model id from
+ * lib/mac-bridge/core.mjs) for a Mac-lane catalogue entry, else null.
+ */
+const MAC_BRIDGE_TARGETS: Record<
+  string,
+  { engine: "claude" | "codex" | "agy"; model: string }
+> = {
+  [MAC_MINI_ID]: { engine: "claude", model: "sonnet" },
+  "claude-opus-5.5": { engine: "claude", model: "opus" },
+  "claude-sonnet-5.5": { engine: "claude", model: "sonnet" },
+  "gpt-6.2-sol": { engine: "codex", model: "gpt-6.2-sol" },
+  "gpt-6.1-terra": { engine: "codex", model: "gpt-6.1-terra" },
+  "agy:gemini-4-neon": { engine: "agy", model: "gemini-4-neon-high" },
+};
+
+export function macBridgeTargetFor(
+  id: string | null | undefined
+): { engine: "claude" | "codex" | "agy"; model: string } | null {
+  return id && Object.hasOwn(MAC_BRIDGE_TARGETS, id)
+    ? (MAC_BRIDGE_TARGETS[id] ?? null)
+    : null;
 }
 
 /** Owner rule: no picker entry may ever be a 3.x Flash text model. */
