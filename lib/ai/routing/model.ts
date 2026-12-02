@@ -32,26 +32,43 @@ import {
   safeErrorDiagnostic,
 } from "./policy";
 import type { InferenceSession } from "./session";
+import {
+  detectCallToolNeed,
+  latestUserText,
+  localeForText,
+  macBridgeLimitationNote,
+} from "./tool-need";
 
-const READ_ONLY_FALLBACK_SAFE_TOOLS = new Set<string>([
-  "gmailReadMessages",
-  "calendarReadEvents",
-  "driveReadFiles",
-  "githubReadPullRequests",
-  "recallMemories",
-  "saveProfileFact",
-  "addJournalEntry",
-  "listMySchedules",
-  "getWeather",
-  "getCurrentTime",
-  "getFixtures",
-  "webSearch",
-  "firecrawlSearch",
-  "firecrawlScrape",
-  "firecrawlCrawlMap",
-]);
+/**
+ * Tools whose results may be carried to another provider when the model call
+ * after them fails (e.g. Vertex 429 after four `cloudBrowseUrl` pages): they
+ * only read, so a backup continuing from their results cannot repeat a
+ * consequential action. Sends, deletes, schedules, purchases, file writes and
+ * remote execution are NOT listed: after those, a cross-provider replay stays
+ * blocked (fail closed for anything unknown).
+ */
+export const READ_ONLY_FALLBACK_SAFE_TOOLS: ReadonlySet<string> =
+  new Set<string>([
+    "gmailReadMessages",
+    "calendarReadEvents",
+    "driveReadFiles",
+    "githubReadPullRequests",
+    "recallMemories",
+    "saveProfileFact",
+    "addJournalEntry",
+    "listMySchedules",
+    "getWeather",
+    "getCurrentTime",
+    "getFixtures",
+    "webSearch",
+    "firecrawlSearch",
+    "firecrawlScrape",
+    "firecrawlCrawlMap",
+    "cloudBrowseUrl",
+    "cloudReadFile",
+  ]);
 
-function hasConsequentialToolInPrompt(
+export function hasConsequentialToolInPrompt(
   prompt: LanguageModelV4CallOptions["prompt"]
 ): boolean {
   for (const msg of prompt) {
@@ -185,6 +202,31 @@ export function createRoutedModel(
       return `${failure}_fallback_used`;
     }
     return failure;
+  }
+  /**
+   * Layer 3 honesty: when the text-only Mac mini lane answers AS A BACKUP on
+   * a turn that needs app tools, its reply starts with a deterministic,
+   * localized note naming what could not run (never implies a tool ran).
+   */
+  function macLimitationNoteFor(
+    model: PremiumModelId,
+    params: LanguageModelV4CallOptions
+  ): string | null {
+    if (
+      !isMacBridgeModel(model) ||
+      model === initial ||
+      params.responseFormat?.type === "json"
+    ) {
+      return null;
+    }
+    const need = detectCallToolNeed(params);
+    if (!need.requiresTools) {
+      return null;
+    }
+    return macBridgeLimitationNote(
+      need.categories,
+      localeForText(latestUserText(params.prompt))
+    );
   }
   let primaryFailure: (SafeErrorDiagnostic & { model?: string }) | undefined;
   function next(
@@ -434,6 +476,20 @@ export function createRoutedModel(
           if (result.content.some((p) => p.type === "tool-call")) {
             session.toolBoundary = true;
           }
+          const macNote = macLimitationNoteFor(model, params);
+          if (macNote) {
+            const firstText = result.content.findIndex(
+              (p) => p.type === "text"
+            );
+            const content = [...result.content];
+            if (firstText >= 0) {
+              const p = content[firstText] as { type: "text"; text: string };
+              content[firstText] = { ...p, text: `${macNote}${p.text}` };
+            } else {
+              content.unshift({ type: "text", text: macNote.trim() });
+            }
+            return { ...result, content };
+          }
           return result;
         } catch (error) {
           await session.ledger.settle(
@@ -442,7 +498,12 @@ export function createRoutedModel(
             recordedOutcome(model, error),
             usage
           );
-          const decision = next(model, error, params, visited, retriedModels);
+          // A failed doGenerate call exposed nothing of its own; earlier steps
+          // matter only through consequential tool results in the prompt.
+          const decision = next(model, error, params, visited, retriedModels, {
+            stepExposed: false,
+            stepToolBoundary: false,
+          });
           if (decision.kind === "retry") {
             await sleepAbortable(retryDelayMs, params.abortSignal);
           }
@@ -480,6 +541,7 @@ export function createRoutedModel(
               let searches = 0;
               let stepExposed = false;
               let stepToolBoundary = false;
+              let macNote = macLimitationNoteFor(model, params);
               try {
                 id = await beginCall(model, opts, reason);
                 const result = await getAdapter(model).doStream(opts);
@@ -496,7 +558,11 @@ export function createRoutedModel(
                   if (item.done) {
                     break;
                   }
-                  const part = item.value;
+                  let part = item.value;
+                  if (macNote && part.type === "text-delta" && part.delta) {
+                    part = { ...part, delta: `${macNote}${part.delta}` };
+                    macNote = null;
+                  }
                   if (part.type === "error") {
                     throw part.error;
                   }

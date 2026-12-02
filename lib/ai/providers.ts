@@ -1,25 +1,17 @@
 import "server-only";
 import { isForbiddenChatModel } from "@/lib/ai/google-models";
 import { ChatbotError } from "../errors";
-import { createCopilotHaikuVmAdapter } from "./copilot-vm-model";
-import { createMacBridgeAdapter } from "./mac-bridge-model";
 import {
   COPILOT_HAIKU,
   copilotFallbackEnabled,
-  isCopilotFallbackModel,
   isMacBridgeModel,
   isVertexModel,
   MAC_BRIDGE,
   macBridgeFallbackEnabled,
   vertexEnabled,
 } from "./routing/catalog";
-import { createRoutedModel } from "./routing/model";
+import { createSubscriptionRoutedModel } from "./routing/lanes";
 import { inferenceSession } from "./routing/session";
-import {
-  forcedPrimaryStatus,
-  withForcedPrimaryFailure,
-} from "./routing/test-hooks";
-import { createVertexGeminiAdapter } from "./vertex-model";
 
 export function getLanguageModel(modelId: string) {
   // Owner rule: gemini-3.8-flash is never a text/chat model (voice lanes only).
@@ -48,27 +40,8 @@ export function getLanguageModel(modelId: string) {
   ) {
     throw new ChatbotError("offline:model_setup");
   }
-  // Non-production only (never in production): force Vertex to fail so the
-  // cross-provider chain can be exercised for real.
-  const forced = forcedPrimaryStatus(session.forcePrimaryStatus);
-  return createRoutedModel(
-    modelId as Parameters<typeof createRoutedModel>[0],
-    session,
-    (id) => {
-      if (isVertexModel(id)) {
-        const adapter = createVertexGeminiAdapter(id);
-        return forced ? withForcedPrimaryFailure(adapter, forced) : adapter;
-      }
-      if (isCopilotFallbackModel(id)) {
-        return createCopilotHaikuVmAdapter();
-      }
-      if (isMacBridgeModel(id)) {
-        return createMacBridgeAdapter(
-          session.macBridgeTarget ?? { engine: "claude" }
-        );
-      }
-      throw new ChatbotError("offline:model_setup");
-    },
-    { vertexSearch: true }
+  return createSubscriptionRoutedModel(
+    modelId as Parameters<typeof createSubscriptionRoutedModel>[0],
+    session
   );
 }

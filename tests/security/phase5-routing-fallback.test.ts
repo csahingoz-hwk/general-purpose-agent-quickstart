@@ -376,8 +376,12 @@ test("Layer 2: the force-primary test hook can never be enabled in production", 
   );
 });
 
-test("Layer 2: providers.ts applies the hook to Vertex adapters only, via the non-prod gate", () => {
-  const src = readFileSync("lib/ai/providers.ts", "utf8");
+test("Layer 2: the shared lane factory applies the hook to Vertex adapters only, via the non-prod gate", () => {
+  assert.match(
+    readFileSync("lib/ai/providers.ts", "utf8"),
+    /createSubscriptionRoutedModel\(/
+  );
+  const src = readFileSync("lib/ai/routing/lanes.ts", "utf8");
   assert.match(src, /forcedPrimaryStatus\(session\.forcePrimaryStatus\)/);
   assert.match(src, /isVertexModel\(id\)[\s\S]{0,200}withForcedPrimaryFailure/);
 });
