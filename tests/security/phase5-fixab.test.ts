@@ -964,3 +964,29 @@ test("copy: the bounded-retry failure is localized in both languages", () => {
   assert.match(getCopy("en").taskModelGaveUp, /\{n\} retries/);
   assert.match(getCopy("tr").taskModelGaveUp, /\{n\} denemeden sonra/);
 });
+
+test("A1: a permanent primary failure with no working backup fails fast with a NAMED reason (not 'unknown')", async () => {
+  const store = createInMemoryTaskStore();
+  const task = await newTask(store);
+  const stsRejected = () =>
+    Object.assign(new Error("vertex_sts_rejected_400"), {
+      statusCode: 400,
+      code: "vertex_sts_rejected_400",
+    });
+  const lowMemory = () =>
+    Object.assign(new Error("bridge_low_memory"), {
+      name: "BridgeError",
+      statusCode: 503,
+      code: "bridge_low_memory",
+    });
+  const step = routedStep([NEON, MAC_BRIDGE], (id) =>
+    id === MAC_BRIDGE ? failing(lowMemory) : failing(stsRejected)
+  );
+  const result = await runTaskSlice(executorDeps(store, step, {}), {
+    taskId: task.id,
+    deadlineAt: FAR(),
+  });
+  assert.equal(result.outcome, "failed");
+  assert.match(result.task?.error ?? "", /\(vertex_sts_rejected_400\)/);
+  assert.doesNotMatch(result.task?.error ?? "", /\(unknown\)/);
+});

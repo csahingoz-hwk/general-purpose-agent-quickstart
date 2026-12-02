@@ -8,6 +8,7 @@ import {
 } from "ai";
 import { MAX_AGENT_STEPS } from "@/lib/ai/agent-loop-guard";
 import { classifyReplyError } from "@/lib/ai/context/errors";
+import { safeErrorDiagnostic } from "@/lib/ai/routing/policy";
 import { containsRestrictedWorkData } from "@/lib/connectors/google-workspace";
 import { computeActionDigest } from "@/lib/safety/action-review";
 import {
@@ -258,7 +259,13 @@ function previewInput(input: unknown): string {
 }
 
 function errorReason(err: unknown): string {
-  return classifyReplyError(err).code;
+  const code = classifyReplyError(err).code;
+  if (code !== "unknown") {
+    return code;
+  }
+  // Name the failure with its safe diagnostic code (e.g. the primary's
+  // `vertex_sts_rejected_400`) instead of a bare "unknown".
+  return safeErrorDiagnostic(err).code ?? code;
 }
 
 /** Which surface raised a task's approval card (all of them expire, §6.3). */
