@@ -960,6 +960,18 @@ test("B7: turn-requires-tools detector (intent + small offered set; a full task 
   );
 });
 
+test("A4: the prompt asks for one sentence WITH the approval-gated tool call, never a card mention without the call", async () => {
+  const src = (await import("node:fs")).readFileSync(
+    "lib/ai/prompts.ts",
+    "utf8"
+  );
+  assert.match(src, /AND call the tool in the same reply/);
+  assert.match(
+    src,
+    /Never mention an approval card without calling the tool in that reply/
+  );
+});
+
 test("copy: the bounded-retry failure is localized in both languages", () => {
   assert.match(getCopy("en").taskModelGaveUp, /\{n\} retries/);
   assert.match(getCopy("tr").taskModelGaveUp, /\{n\} denemeden sonra/);
