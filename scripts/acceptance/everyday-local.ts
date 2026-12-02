@@ -85,7 +85,10 @@ const PORT = Number(argValue("port") ?? "3102");
 const GAP_MS = Math.max(0, Number(argValue("gap-sec") ?? "15")) * 1000;
 const FORCE_PRIMARY_STATUS = argValue("force-primary-status");
 const ORIGIN = `http://127.0.0.1:${PORT}`;
-const SERVER_LOG = "/tmp/everyday-next.log";
+// Default port keeps the old log path; other ports get their own file so two
+// worktrees never overwrite each other's server log.
+const SERVER_LOG =
+  PORT === 3102 ? "/tmp/everyday-next.log" : `/tmp/everyday-next-${PORT}.log`;
 
 // This process only (executor path + child server). Synthetic values.
 process.env.POSTGRES_URL = PG_URL;
