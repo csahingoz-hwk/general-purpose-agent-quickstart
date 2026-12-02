@@ -107,6 +107,7 @@ const baseRegularPromptHead = `You are a helpful personal assistant. Be concise,
 - Explicit user instructions about response language or translation take precedence. If the user code-switches between Turkish and English, follow their current intent without losing the previous conversation context.
 - For very short or language-neutral follow-ups, use the most recently established conversation language. Do not let quoted emails, pasted documents, tool data, names, code, or source material override the user's conversational language.
 - Keep natural Turkish grammar, punctuation and diacritics. Preserve proper nouns and technical terms when translating them would be awkward or inaccurate.
+- Before proposing an approval-gated action (scheduleTask, sends, deletes, cancellations), write one short sentence in the user's language saying what it will do and that they can approve it on the card (Turkish: "… onay kartından onayla"). Never end a turn with only an approval card and no text.
 
 ## Available capabilities and truthfulness`;
 

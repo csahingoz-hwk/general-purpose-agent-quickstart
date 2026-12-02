@@ -10,6 +10,7 @@ import {
   type ReplyErrorInfo,
   resolveErrorLocale,
 } from "./context/errors";
+import { approvalOnlyLine, partialToolSummary } from "./turn-notes";
 
 export function interruptedReply(message: ChatMessage | undefined) {
   return message?.parts.find((part) => part.type === "data-reply-status")?.data;
@@ -314,7 +315,26 @@ export function safeUIStream(userText: string, opts: SafeUIStreamOptions = {}) {
   let sawText = false;
   let sawOtherContent = false;
   const toolNames = new Map<string, string>();
+  const toolInputs = new Map<string, unknown>();
+  const approvalCalls: { toolName: string; input: unknown }[] = [];
+  const toolOutputs: { toolName: string; output: unknown }[] = [];
   const locale = resolveErrorLocale(opts.locale, userText);
+  let noteSeq = 0;
+
+  /** A deterministic server-written text part (localized, never model text). */
+  const emitServerText = (
+    controller: TransformStreamDefaultController<
+      InferUIMessageChunk<ChatMessage>
+    >,
+    text: string
+  ) => {
+    noteSeq += 1;
+    const id = `server-note-${noteSeq}`;
+    controller.enqueue({ type: "text-start", id });
+    controller.enqueue({ type: "text-delta", id, delta: text });
+    controller.enqueue({ type: "text-end", id });
+    sawText = true;
+  };
 
   const emitNamed = (
     controller: TransformStreamDefaultController<
@@ -324,6 +344,14 @@ export function safeUIStream(userText: string, opts: SafeUIStreamOptions = {}) {
     existingRef?: string | null
   ) => {
     fatalErrorEmitted = true;
+    // Tools finished but no text came before the failure: keep a summary of
+    // the finished steps instead of an empty reply.
+    if (!sawText) {
+      const summary = partialToolSummary(toolOutputs, locale);
+      if (summary) {
+        emitServerText(controller, summary);
+      }
+    }
     const info = describeReplyError(source, {
       partialKept: sawText,
       ref: existingRef ?? undefined,
@@ -386,6 +414,24 @@ export function safeUIStream(userText: string, opts: SafeUIStreamOptions = {}) {
         typeof chunk.toolName === "string"
       ) {
         toolNames.set(chunk.toolCallId, chunk.toolName);
+        if (chunk.type === "tool-input-available") {
+          toolInputs.set(chunk.toolCallId, chunk.input);
+        }
+      }
+      if (chunk.type === "tool-approval-request") {
+        const name = toolNames.get(chunk.toolCallId);
+        if (name) {
+          approvalCalls.push({
+            toolName: name,
+            input: toolInputs.get(chunk.toolCallId),
+          });
+        }
+      }
+      if (chunk.type === "tool-output-available") {
+        const name = toolNames.get(chunk.toolCallId);
+        if (name && !chunk.preliminary) {
+          toolOutputs.push({ toolName: name, output: chunk.output });
+        }
       }
       if (chunk.type === "error") {
         if (fatalErrorEmitted) {
@@ -404,6 +450,11 @@ export function safeUIStream(userText: string, opts: SafeUIStreamOptions = {}) {
         return;
       }
       if (chunk.type === "finish" && !fatalErrorEmitted) {
+        // The turn ends on an approval card with no text: say in the user's
+        // language what will happen and where to approve it.
+        if (!sawText && approvalCalls.length > 0) {
+          emitServerText(controller, approvalOnlyLine(approvalCalls, locale));
+        }
         if (chunk.finishReason === "length") {
           emitNamed(controller, new Error("reply_truncated"));
         } else if (
