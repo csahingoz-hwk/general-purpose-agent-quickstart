@@ -4,9 +4,22 @@ import { validateCoderBranchSpec } from "@/lib/subagents/worktree-coder";
 
 export const BOTRUNNER_HOME = "/Users/botrunner";
 export const BOTRUNNER_WORKSPACES = "/Users/botrunner/workspaces";
-export const MAX_CONCURRENT_MAC_AGENTS = 3;
-export const MAX_CONCURRENT_MAC_BUILDS = 1;
-export const MIN_FREE_RAM_MB = 1200;
+
+import {
+  MAX_CONCURRENT_MAC_AGENTS,
+  MIN_FREE_RAM_MB,
+  redactBridgeLog,
+} from "./core.mjs";
+
+// Shared with the launchd bridge daemon (`bridge/mac-bridge-server.mjs`):
+// one dependency-free module, so both sides enforce the same rules.
+export {
+  MAX_CONCURRENT_MAC_AGENTS,
+  MAX_CONCURRENT_MAC_BUILDS,
+  MIN_FREE_RAM_MB,
+  parseVmStatFreeMb,
+  redactBridgeLog,
+} from "./core.mjs";
 
 export type SupportedMacCli =
   | "claude"
@@ -100,24 +113,6 @@ export function classifyMacCommand(command: string): MacCommandPolicyDecision {
     };
   }
   return { tier: "allow" };
-}
-
-/** Parses macOS `vm_stat` output into reclaimable + free RAM in MB. */
-export function parseVmStatFreeMb(vmStatOutput: string): number {
-  const pageMatch = vmStatOutput.match(/page size of (\d+) bytes/i);
-  const pageSize = pageMatch
-    ? Number.parseInt(pageMatch[1] ?? "16384", 10)
-    : 16_384;
-  const readPages = (label: RegExp): number => {
-    const m = vmStatOutput.match(label);
-    return m ? Number.parseInt((m[1] ?? "0").replace(/\D/g, ""), 10) : 0;
-  };
-  const freePages =
-    readPages(/Pages free:\s+(\d+)/i) +
-    readPages(/Pages speculative:\s+(\d+)/i) +
-    readPages(/Pages inactive:\s+(\d+)/i) +
-    readPages(/Pages purgeable:\s+(\d+)/i);
-  return Math.round((freePages * pageSize) / (1024 * 1024));
 }
 
 export function evaluateMacGovernor(opts: {
@@ -226,13 +221,6 @@ export function validateMacCliInvocation(opts: {
     branch: branchCheck.branch,
     shellCommand,
   };
-}
-
-const SECRET_TOKEN_REGEX =
-  /\b(?:sk-[a-zA-Z0-9_-]{12,}|gh[pousr]_[a-zA-Z0-9]{16,}|tskey-[a-zA-Z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|vcst_[a-zA-Z0-9_-]{12,}|Bearer\s+[A-Za-z0-9._-]{16,})\b/g;
-
-export function redactBridgeLog(raw: string): string {
-  return raw.replace(SECRET_TOKEN_REGEX, "[REDACTED]");
 }
 
 export type BridgeAuditEntry = {

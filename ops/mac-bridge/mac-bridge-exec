@@ -41,7 +41,7 @@ if [[ "$DECODED_CMD" =~ '(^|[^a-zA-Z0-9_])(sudo|su|dscl|sysadminctl)([^a-zA-Z0-9
 fi
 
 # 1. 8 GB Mac mini Governor: <= 3 concurrent CLI agents (under botrunner UID)
-MAX_AGENTS="${MAC_GOVERNOR_MAX_AGENTS:-3}"
+MAX_AGENTS="${MAC_GOVERNOR_MAX_AGENTS:-2}"
 ACTIVE_AGENTS="$({ pgrep -u "$(id -u)" -f '(claude|codex|agy|t3)[[:space:]]' 2>/dev/null || true; } | wc -l | tr -d ' ')"
 if (( ACTIVE_AGENTS >= MAX_AGENTS )); then
   echo "8 GB Mac mini governor: $ACTIVE_AGENTS/$MAX_AGENTS CLI agents already active; deferring." >&2
