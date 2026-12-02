@@ -35,7 +35,17 @@
  *   --mac-bridge-url=URL   override the bridge URL
  *   --force-primary-status=429  dev-only hook: every Vertex attempt fails with
  *                          this status so the backup chain answers for real
- * Each chat case records `servedBy` / `fallbackFrom` from data-model-used.
+ *                          (chat server AND the in-process executor)
+ *   --copilot-env=FILE     REAL Layer 2: read ONLY CLOUD_COMPUTER_RELAY_URL,
+ *                          CLOUD_COMPUTER_HMAC_SECRET and COPILOT_GITHUB_TOKEN
+ *                          from FILE (never printed). The fake relay keeps
+ *                          serving browse pages locally and proxies
+ *                          /copilot/* to the real relay, re-signed with the
+ *                          real HMAC. One /copilot/status probe runs first.
+ *   --report=NAME          report file name in out/ (default everyday-report.json)
+ *   --bg-max-min=30        wall-clock cap per background case (honours back-off)
+ * Each chat case records `servedBy` / `fallbackFrom` from data-model-used;
+ * background cases record the lane per model step (checkpoint.servedBy).
  *
  * Writes scripts/acceptance/out/everyday-report.json (git-ignored).
  */
@@ -52,7 +62,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { config } from "dotenv";
+import { config, parse as parseDotenv } from "dotenv";
 
 config({ path: ".env.local" });
 
@@ -106,16 +116,65 @@ for (const k of [
   delete process.env[k];
 }
 
-import { generateText, type ModelMessage } from "ai";
+// REAL Layer 2 (--copilot-env): only three keys are read from the file and
+// kept in memory; values are never printed or written to the report.
+const COPILOT_ENV_FILE = argValue("copilot-env");
+const realCopilot = (() => {
+  if (!COPILOT_ENV_FILE) {
+    return null;
+  }
+  const parsed = parseDotenv(readFileSync(COPILOT_ENV_FILE));
+  const relayUrl = (parsed.CLOUD_COMPUTER_RELAY_URL ?? "")
+    .trim()
+    .replace(/\/$/, "");
+  const hmac = (parsed.CLOUD_COMPUTER_HMAC_SECRET ?? "").trim();
+  const token = (parsed.COPILOT_GITHUB_TOKEN ?? "").trim();
+  const missing = [
+    relayUrl ? "" : "CLOUD_COMPUTER_RELAY_URL",
+    hmac.length >= 16 ? "" : "CLOUD_COMPUTER_HMAC_SECRET",
+    token ? "" : "COPILOT_GITHUB_TOKEN",
+  ].filter(Boolean);
+  if (missing.length > 0) {
+    throw new Error(`--copilot-env: missing ${missing.join(", ")}`);
+  }
+  return { relayUrl, hmac, token };
+})();
+if (realCopilot) {
+  // The adapter sends this as X-Copilot-Token to the (fake → real) relay.
+  process.env.COPILOT_GITHUB_TOKEN = realCopilot.token;
+}
+if (FORCE_PRIMARY_STATUS) {
+  // Same dev-only hook for the in-process executor (ignored in production).
+  process.env.GPA_TEST_FORCE_PRIMARY_STATUS = FORCE_PRIMARY_STATUS;
+}
+if (USE_MAC_BRIDGE) {
+  // The in-process executor uses the same Mac mini lane as the chat server.
+  const secret = readBridgeFile("secret");
+  if (secret.length >= 32) {
+    process.env.MAC_BRIDGE_URL =
+      argValue("mac-bridge-url") ?? "http://127.0.0.1:8787";
+    process.env.MAC_BRIDGE_SECRET = secret;
+    process.env.APP_OWNER_EMAIL = OWNER_EMAIL;
+  }
+}
+const BG_MAX_MS = Math.max(1, Number(argValue("bg-max-min") ?? "30")) * 60_000;
+
+import type { ModelMessage } from "ai";
 import { encode } from "next-auth/jwt";
 import postgres from "postgres";
 import { MAX_AGENT_STEPS, planAgentStep } from "../../lib/ai/agent-loop-guard";
 import { budgetWithToolTrimming } from "../../lib/ai/context/trim-tool-results";
-import { HYDROGEN, NEON, premiumModels } from "../../lib/ai/routing/catalog";
+import {
+  crossProviderFallbackLanes,
+  HYDROGEN,
+  NEON,
+  type PremiumModelId,
+  premiumModels,
+} from "../../lib/ai/routing/catalog";
+import { createSubscriptionRoutedModel } from "../../lib/ai/routing/lanes";
+import { inferenceSession } from "../../lib/ai/routing/session";
 import { createCloudComputerTools } from "../../lib/ai/tools/cloud-computer";
 import { createGoogleConnectorTools } from "../../lib/ai/tools/google-connectors";
-import { getVertexWifAccessToken } from "../../lib/ai/vertex-auth";
-import { createVertexGeminiAdapter } from "../../lib/ai/vertex-model";
 import { signCloudRelayRequest } from "../../lib/cloud-computer/client";
 import { createInMemoryCloudLifecycleStore } from "../../lib/cloud-computer/lifecycle";
 import {
@@ -138,6 +197,7 @@ import {
   type RunModelStep,
   runTaskSlice,
 } from "../../lib/tasks/executor";
+import { createRoutedTaskModelStep } from "../../lib/tasks/routed-model-step";
 import {
   type BackgroundTaskRecord,
   createInMemoryTaskStore,
@@ -149,7 +209,11 @@ import { stageSiteLogin } from "../../lib/vault/site-login";
 
 const OUT = path.join("scripts", "acceptance", "out");
 mkdirSync(OUT, { recursive: true });
-const REPORT = path.join(OUT, "everyday-report.json");
+const REPORT_NAME = argValue("report") ?? "everyday-report.json";
+if (!/^[a-zA-Z0-9_.-]+\.json$/.test(REPORT_NAME)) {
+  throw new Error("--report must be a plain .json file name");
+}
+const REPORT = path.join(OUT, REPORT_NAME);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const MAX_429_RETRIES = Number(
   process.argv.find((a) => a.startsWith("--retries="))?.slice(10) ?? "3"
@@ -198,6 +262,8 @@ type CaseRecord = {
   extra?: Record<string, unknown>;
   /** Phase 5: the model that answered and the one it replaced, if any. */
   servedBy?: string | null;
+  /** Background: the lane per successful model step. */
+  servedBySteps?: string[];
   fallbackFrom?: string | null;
 };
 
@@ -208,6 +274,9 @@ type Report = {
   models: Record<string, string>;
   cases: Record<string, CaseRecord>;
   fatal?: string;
+  /** Layer 2 reachability probe (--copilot-env), no secrets. */
+  copilotProbe?: Record<string, unknown>;
+  flags?: Record<string, unknown>;
 };
 
 function loadReport(): Report {
@@ -322,7 +391,68 @@ type RelayMode = "pages" | "http500";
 const relay = {
   mode: "pages" as RelayMode,
   hits: [] as Array<{ at: number; url: string; status: number }>,
+  copilotHits: [] as Array<{ at: number; path: string; status: number }>,
 };
+
+/** Re-sign a /copilot/* request with the REAL relay HMAC and forward it. */
+async function proxyCopilot(
+  pathname: string,
+  method: string,
+  body: string,
+  copilotToken: string,
+  res: import("node:http").ServerResponse
+) {
+  if (!realCopilot) {
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(
+      JSON.stringify({ error: "copilot proxy disabled (no --copilot-env)" })
+    );
+    return;
+  }
+  const { timestamp, signature } = signCloudRelayRequest({
+    secret: realCopilot.hmac,
+    method,
+    pathname,
+    body,
+  });
+  let status = 502;
+  try {
+    const upstream = await fetch(`${realCopilot.relayUrl}${pathname}`, {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        "X-Sandbox-Timestamp": timestamp,
+        "X-Sandbox-Signature": signature,
+        ...(copilotToken ? { "X-Copilot-Token": copilotToken } : {}),
+      },
+      body: method === "GET" ? undefined : body,
+      signal: AbortSignal.timeout(120_000),
+    });
+    status = upstream.status;
+    res.writeHead(upstream.status, {
+      "Content-Type":
+        upstream.headers.get("content-type") ?? "application/json",
+    });
+    if (upstream.body) {
+      const reader = upstream.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        res.write(Buffer.from(value));
+      }
+    }
+    res.end();
+  } catch {
+    if (!res.headersSent) {
+      res.writeHead(502, { "Content-Type": "application/json" });
+    }
+    res.end(JSON.stringify({ error: "copilot_relay_unreachable" }));
+  } finally {
+    relay.copilotHits.push({ at: Date.now(), path: pathname, status });
+  }
+}
 
 function fakePage(url: string): { title: string; text: string } {
   const u = new URL(url);
@@ -368,6 +498,16 @@ function startRelay(): Promise<Server> {
       };
       if (!ts || sig !== expected) {
         send(401, { error: "bad signature" });
+        return;
+      }
+      if (pathname.startsWith("/copilot/")) {
+        proxyCopilot(
+          pathname,
+          req.method ?? "POST",
+          body,
+          String(req.headers["x-copilot-token"] ?? ""),
+          res
+        ).catch(() => undefined);
         return;
       }
       if (pathname !== "/browse") {
@@ -834,14 +974,6 @@ async function runChatCase(opts: {
 // Background executor (in-process)
 // ---------------------------------------------------------------------------
 
-let cachedToken: { value: string; at: number } | null = null;
-async function vertexToken(): Promise<string> {
-  if (!cachedToken || Date.now() - cachedToken.at > 40 * 60_000) {
-    cachedToken = { value: await getVertexWifAccessToken(), at: Date.now() };
-  }
-  return cachedToken.value;
-}
-
 const store = createInMemoryTaskStore();
 const journal = createInMemoryExecutionJournalStore();
 const memoryStore = createInMemoryMemoryStore();
@@ -860,31 +992,43 @@ const bgModelCalls = new Map<
   { calls: number; toolsOffered: number[] }
 >();
 
+/**
+ * The PRODUCTION routed step (lib/tasks/routed-model-step.ts): the task's
+ * Vertex model → Copilot Claude Haiku (with tools, when --copilot-env) →
+ * Mac mini (text-only, when --mac-bridge). Ledger rows stay in memory.
+ */
+function taskVertexModel(task: BackgroundTaskRecord): PremiumModelId {
+  return task.modelId === NEON ? NEON : HYDROGEN;
+}
+
 function realModelStep(effort?: "high"): RunModelStep {
-  return async ({ task, system, messages, tools, abortSignal }) => {
-    const modelId = task.modelId === NEON ? NEON : HYDROGEN;
-    const entry = bgModelCalls.get(task.id) ?? { calls: 0, toolsOffered: [] };
-    entry.calls += 1;
-    entry.toolsOffered.push(Object.keys(tools).length);
-    bgModelCalls.set(task.id, entry);
-    const result = await generateText({
-      model: createVertexGeminiAdapter(modelId, {
-        getAccessToken: vertexToken,
-      }),
-      instructions: system,
-      messages,
-      tools,
-      maxRetries: 0,
-      abortSignal,
-      ...(effort
-        ? { providerOptions: { openai: { reasoningEffort: effort } } }
-        : {}),
-    });
-    return {
-      responseMessages: result.response.messages as ModelMessage[],
-      text: result.text,
-      toolCallCount: result.toolCalls.length,
+  const routed = createRoutedTaskModelStep({
+    available: (task) => [
+      taskVertexModel(task),
+      ...crossProviderFallbackLanes(),
+    ],
+    ledger: () => ({
+      begin: () => Promise.resolve(randomUUID()),
+      settle: () => Promise.resolve(),
+    }),
+    resolveModel: (task) => {
+      const session = inferenceSession.getStore();
+      if (!session) {
+        throw new Error("routed step outside its inference session");
+      }
+      return createSubscriptionRoutedModel(taskVertexModel(task), session);
+    },
+    resolveEffort: () => effort,
+  });
+  return async (args) => {
+    const entry = bgModelCalls.get(args.task.id) ?? {
+      calls: 0,
+      toolsOffered: [],
     };
+    entry.calls += 1;
+    entry.toolsOffered.push(Object.keys(args.tools).length);
+    bgModelCalls.set(args.task.id, entry);
+    return await routed(args);
   };
 }
 
@@ -935,18 +1079,30 @@ function executorDeps(effort?: "high"): ExecutorDeps {
   } as ExecutorDeps;
 }
 
+/**
+ * Runs slices until the task is terminal (or awaiting approval), honouring
+ * the executor's own back-off (`leaseUntil` of the "backoff" lease) like the
+ * Cloud Tasks dispatcher would. Capped by --bg-max-min; a task still running
+ * at the cap is reported as such (never silently).
+ */
 async function driveTask(
   taskId: string,
   deps: ExecutorDeps
 ): Promise<BackgroundTaskRecord | null> {
-  for (let i = 0; i < 12; i++) {
+  const started = Date.now();
+  for (let i = 0; Date.now() - started < BG_MAX_MS; i++) {
     const r = await runTaskSlice(deps, {
       taskId,
       deadlineAt: Date.now() + 15 * 60_000,
       stepReserveMs: 1000,
     });
+    const row = await store.getTaskById(taskId);
+    const cp = row ? readCheckpoint(row.checkpoint, row.prompt) : null;
+    const lanes = cp?.servedBy?.length
+      ? ` servedBy=${[...new Set(cp.servedBy)].join(",")}`
+      : "";
     console.log(
-      `  slice ${i + 1}: ${r.outcome} (model ${r.modelCalls}, tools ${r.toolSteps})`
+      `  slice ${i + 1}: ${r.outcome} (model ${r.modelCalls}, tools ${r.toolSteps})${lanes}`
     );
     if (
       r.outcome !== "continued" &&
@@ -955,9 +1111,14 @@ async function driveTask(
     ) {
       break;
     }
-    if (r.outcome !== "continued") {
-      // Vertex back-off, or the previous slice's lease has not expired yet.
-      await sleep(30_000);
+    if (r.outcome === "retry_later" && row?.leaseUntil) {
+      const wait = Math.max(0, Date.parse(row.leaseUntil) - Date.now()) + 500;
+      console.log(`  back-off ${Math.round(wait / 1000)}s (executor retryAt)`);
+      await sleep(
+        Math.min(wait, Math.max(0, BG_MAX_MS - (Date.now() - started)))
+      );
+    } else if (r.outcome === "lease_held") {
+      await sleep(5000);
     }
   }
   return await store.getTaskById(taskId);
@@ -1032,6 +1193,10 @@ function bgRecord(
       slices: cp?.slices,
       toolsOfferedPerCall: task ? bgModelCalls.get(task.id)?.toolsOffered : [],
     },
+    servedBy: cp?.servedBy?.at(-1) ?? null,
+    servedBySteps: cp?.servedBy ?? [],
+    fallbackFrom:
+      cp?.servedBy?.some((m) => m !== model) === true ? model : null,
   };
 }
 
@@ -1475,28 +1640,42 @@ async function backgroundCases() {
     let calls = 0;
     let cancelAt = 0;
     let callsAfterCancel = 0;
+    // The owner cancels 4 s into the FIRST model call, whatever that call
+    // does (answers, 429s, or falls back): the slice must stop within 10 s
+    // with the DEFAULT cancel poll and the row must stay `cancelled`.
     deps.runModelStep = async (args) => {
       calls += 1;
       if (cancelAt) {
         callsAfterCancel += 1;
       }
-      const r = await original(args);
       if (calls === 1) {
         setTimeout(() => {
           cancelAt = Date.now();
           store.cancelTask({ userId: OWNER_ID, id: t.id }).catch(() => null);
-        }, 0);
+        }, 4000);
       }
-      return r;
+      return await original(args);
     };
     const started = Date.now();
-    const result = await runTaskSlice(deps, {
+    let result = await runTaskSlice(deps, {
       taskId: t.id,
       deadlineAt: Date.now() + 10 * 60_000,
-      cancelPollMs: 1000,
     });
+    let resultAt = Date.now();
+    // The slice ended before the cancel landed (fast answer or back-off):
+    // wait for the cancel, then one more slice must report it.
+    if (result.outcome !== "cancelled") {
+      while (!cancelAt && Date.now() - started < 30_000) {
+        await sleep(250);
+      }
+      result = await runTaskSlice(deps, {
+        taskId: t.id,
+        deadlineAt: Date.now() + 10 * 60_000,
+      });
+      resultAt = Date.now();
+    }
     const final = await store.getTaskById(t.id);
-    const stopMs = cancelAt ? Date.now() - cancelAt : null;
+    const stopMs = cancelAt ? Math.max(0, resultAt - cancelAt) : null;
     const checks = {
       cancelled: final?.status === "cancelled",
       stoppedWithin10s: stopMs !== null && stopMs < 10_000,
@@ -1946,10 +2125,74 @@ async function inProcessCases() {
   }
 }
 
+/**
+ * One tiny reachability check of the REAL relay's Copilot path, through the
+ * local proxy (same signing path the app uses). Records booleans/status codes
+ * only; no secret or body text is stored.
+ */
+async function probeCopilot(relayUrl: string) {
+  if (!realCopilot) {
+    report.copilotProbe = { enabled: false };
+    return;
+  }
+  const probe: Record<string, unknown> = { enabled: true };
+  try {
+    const h = await fetch(`${realCopilot.relayUrl}/healthz`, {
+      signal: AbortSignal.timeout(20_000),
+    });
+    probe.healthzStatus = h.status;
+  } catch {
+    probe.healthzStatus = "unreachable";
+  }
+  try {
+    const body = "{}";
+    const { timestamp, signature } = signCloudRelayRequest({
+      secret: HMAC,
+      method: "POST",
+      pathname: "/copilot/status",
+      body,
+    });
+    const r = await fetch(`${relayUrl}/copilot/status`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Sandbox-Timestamp": timestamp,
+        "X-Sandbox-Signature": signature,
+        "X-Copilot-Token": realCopilot.token,
+      },
+      body,
+      signal: AbortSignal.timeout(90_000),
+    });
+    probe.statusRoute = r.status;
+    const j = (await r.json().catch(() => ({}))) as {
+      isAuthenticated?: unknown;
+      model?: unknown;
+    };
+    probe.isAuthenticated = j.isAuthenticated === true;
+    probe.model = typeof j.model === "string" ? j.model : null;
+  } catch {
+    probe.statusRoute = "unreachable";
+  }
+  probe.ok = probe.statusRoute === 200 && probe.isAuthenticated === true;
+  report.copilotProbe = probe;
+  save();
+  console.log(
+    `copilot probe: healthz=${probe.healthzStatus} status=${probe.statusRoute} auth=${probe.isAuthenticated} model=${probe.model}`
+  );
+}
+
 async function main() {
   const relayServer = await startRelay();
   const relayUrl = `http://127.0.0.1:${(relayServer.address() as AddressInfo).port}`;
   process.env.CLOUD_COMPUTER_RELAY_URL = relayUrl;
+  report.flags = {
+    forcePrimaryStatus: FORCE_PRIMARY_STATUS ?? null,
+    macBridge: USE_MAC_BRIDGE,
+    copilotEnv: Boolean(realCopilot),
+    only: onlyArg ?? null,
+    lanes: crossProviderFallbackLanes(),
+  };
+  await probeCopilot(relayUrl);
   const needChat =
     !only || [...only].some((id) => !/^(bg|google|vault|browse)/.test(id));
   try {
