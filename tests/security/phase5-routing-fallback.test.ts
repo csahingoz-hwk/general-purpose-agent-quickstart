@@ -38,12 +38,6 @@ import {
   isRoutingTestHookAllowed,
   withForcedPrimaryFailure,
 } from "../../lib/ai/routing/test-hooks";
-import {
-  createVertexGeminiAdapter,
-  resolveVertexLocation,
-  VERTEX_GLOBAL_HOST,
-  vertexGenerateUrl,
-} from "../../lib/ai/vertex-model";
 import { NonceCache, verifyBridgeRequest } from "../../lib/mac-bridge/core.mjs";
 import {
   BRIDGE_OFFLINE_COPY,
@@ -139,84 +133,7 @@ async function collect(model: LanguageModelV4) {
     .join("");
 }
 
-// ---------------------------------------------------------------------------
-// Layer 1: Vertex `global`
-// ---------------------------------------------------------------------------
-
-test("Layer 1: every Gemini text URL uses aiplatform.googleapis.com and /locations/global/, even with a regional GOOGLE_VERTEX_LOCATION", async () => {
-  const saved = process.env.GOOGLE_VERTEX_LOCATION;
-  try {
-    for (const loc of [
-      "europe-west2",
-      "us-central1",
-      "us",
-      "eu",
-      "",
-      "global",
-    ]) {
-      process.env.GOOGLE_VERTEX_LOCATION = loc;
-      assert.equal(resolveVertexLocation(), "global");
-      for (const model of [HYDROGEN, NEON] as const) {
-        for (const streaming of [true, false]) {
-          const url = new URL(vertexGenerateUrl("p", model, streaming));
-          assert.equal(url.host, "aiplatform.googleapis.com");
-          assert.equal(VERTEX_GLOBAL_HOST, url.host);
-          assert.match(
-            url.pathname,
-            /\/locations\/global\/publishers\/google\/models\//
-          );
-          assert.doesNotMatch(
-            url.host,
-            /^[a-z]+-[a-z]+\d*-aiplatform|^us-|^eu-/
-          );
-        }
-      }
-      // The real adapter (chat, executor, voice hand-off, Telegram all use it).
-      const seen: string[] = [];
-      const adapter = createVertexGeminiAdapter(NEON, {
-        projectId: "synthetic-project",
-        location: "europe-west2",
-        getAccessToken: () => Promise.resolve("synthetic-token"),
-        fetcher: (input) => {
-          seen.push(String(input));
-          return Promise.resolve(
-            new Response(
-              JSON.stringify({ error: { status: "RESOURCE_EXHAUSTED" } }),
-              {
-                status: 429,
-              }
-            )
-          );
-        },
-      });
-      await assert.rejects(
-        Promise.resolve(
-          adapter.doGenerate({
-            prompt: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
-          })
-        )
-      );
-      assert.equal(seen.length, 1);
-      const url = new URL(seen[0] ?? "");
-      assert.equal(url.host, "aiplatform.googleapis.com");
-      assert.match(
-        url.pathname,
-        /\/locations\/global\/publishers\/google\/models\/gemini-4-neon:/
-      );
-    }
-  } finally {
-    if (saved === undefined) {
-      Reflect.deleteProperty(process.env, "GOOGLE_VERTEX_LOCATION");
-    } else {
-      process.env.GOOGLE_VERTEX_LOCATION = saved;
-    }
-  }
-  // Grounded news shares the same URL builder (no hard-coded region).
-  assert.match(
-    readFileSync("lib/ai/grounded-news.ts", "utf8"),
-    /vertexGenerateUrl\(effectiveProject, HYDROGEN, false\)/
-  );
-});
+// Layer 1 (Vertex locations + quick failover): phase5-vertex-locations.test.ts
 
 // ---------------------------------------------------------------------------
 // Layer 2: cross-provider fallback

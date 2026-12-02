@@ -27,6 +27,13 @@ import {
   StreamTimeoutError,
 } from "./stream-timers";
 import { getVertexProjectId, getVertexWifAccessToken } from "./vertex-auth";
+import {
+  resolveVertexFailoverLocations,
+  resolveVertexTextLocation,
+  type VertexTextLocation,
+  vertexHostnameForLocation,
+  vertexPublisherModelUrl,
+} from "./vertex-location";
 
 type VertexPart = {
   text?: string;
@@ -662,35 +669,64 @@ function buildGroundingSearchResults(
   return { queries, results };
 }
 
-export const ALLOWED_VERTEX_LOCATIONS = ["global"] as const;
+export const ALLOWED_VERTEX_LOCATIONS = ["global", "us", "eu"] as const;
 export type AllowedVertexLocation = (typeof ALLOWED_VERTEX_LOCATIONS)[number];
 
 /**
- * Gemini 4 text calls always use the `global` endpoint. Phase 5: a stray
- * `GOOGLE_VERTEX_LOCATION` (regional like `europe-west2`, or the `us` / `eu`
- * multi-regions) can no longer pin a region; regional endpoints carry their
- * own, smaller per-region quota. The argument is accepted and ignored so
- * existing call sites keep compiling.
+ * Location for Gemini 4 text calls: `GOOGLE_VERTEX_LOCATION` when it is
+ * `global`, `us` or `eu`, else `global` (unset on preview and locally).
+ * Regional ids such as `europe-west2` are never used for Gemini 4 text.
+ * Hosts come from `vertexHostForLocation` (global -> aiplatform.googleapis.com,
+ * us/eu -> aiplatform.<us|eu>.rep.googleapis.com).
  */
 export function resolveVertexLocation(
-  _raw: string | undefined = process.env.GOOGLE_VERTEX_LOCATION
+  raw: string | undefined = process.env.GOOGLE_VERTEX_LOCATION
 ): AllowedVertexLocation {
-  return "global";
+  return resolveVertexTextLocation(raw);
 }
 
-/** Global Vertex host (never a `<region>-aiplatform.googleapis.com` host). */
-export const VERTEX_GLOBAL_HOST = "aiplatform.googleapis.com";
+/** Global Vertex host. */
+export const VERTEX_GLOBAL_HOST = vertexHostnameForLocation("global");
 
-/** The exact URL every Gemini text call (chat, executor, voice handoff) uses. */
+/** The exact URL a Gemini text call (chat, executor, voice hand-off, news) uses. */
 export function vertexGenerateUrl(
   projectId: string,
   modelId: string,
-  streaming: boolean
+  streaming: boolean,
+  location: string = resolveVertexLocation()
 ): string {
-  const action = streaming
-    ? "streamGenerateContent?alt=sse"
-    : "generateContent";
-  return `https://${VERTEX_GLOBAL_HOST}/v1/projects/${encodeURIComponent(projectId)}/locations/${resolveVertexLocation()}/publishers/google/models/${encodeURIComponent(modelId)}:${action}`;
+  return vertexPublisherModelUrl({
+    projectId,
+    location,
+    model: modelId,
+    method: streaming ? "streamGenerateContent?alt=sse" : "generateContent",
+  });
+}
+
+/** Headers deadline for the one quick failover attempt (<= 8 s). */
+export const VERTEX_FAILOVER_HEADER_TIMEOUT_MS = 8000;
+const FAILOVER_COOLDOWN_MS = 60_000;
+/** location -> skip-until (ms). Infinity = dropped (400/404: not served there). */
+const failoverCooldown = new Map<string, number>();
+
+export function resetVertexFailoverStateForTests() {
+  failoverCooldown.clear();
+}
+
+function failoverUsable(location: string): boolean {
+  const until = failoverCooldown.get(location);
+  return until === undefined || until <= Date.now();
+}
+
+function markFailoverFailed(location: string, status: number | null) {
+  if (status === 400 || status === 404) {
+    if (failoverCooldown.get(location) !== Number.POSITIVE_INFINITY) {
+      console.error("[vertex] failover location dropped", { location, status });
+    }
+    failoverCooldown.set(location, Number.POSITIVE_INFINITY);
+    return;
+  }
+  failoverCooldown.set(location, Date.now() + FAILOVER_COOLDOWN_MS);
 }
 
 export function createVertexGeminiAdapter(
@@ -700,6 +736,10 @@ export function createVertexGeminiAdapter(
     getAccessToken?: () => Promise<string>;
     projectId?: string;
     location?: string;
+    /** Failover locations override (else GOOGLE_VERTEX_FAILOVER_LOCATIONS, default `us`). */
+    failoverLocations?: string;
+    /** Headers deadline for the failover attempt (ms, capped at 8 s). */
+    failoverHeaderTimeoutMs?: number;
     /** First-byte timeout override (ms). */
     timeoutMs?: number;
     /** Idle-between-chunks timeout override (ms). */
@@ -779,15 +819,77 @@ export function createVertexGeminiAdapter(
     throw err;
   }
 
+  const primaryLocation: VertexTextLocation = resolveVertexTextLocation(
+    deps?.location ?? process.env.GOOGLE_VERTEX_LOCATION
+  );
+  const failoverHeaderMs = Math.min(
+    VERTEX_FAILOVER_HEADER_TIMEOUT_MS,
+    deps?.failoverHeaderTimeoutMs ?? VERTEX_FAILOVER_HEADER_TIMEOUT_MS
+  );
+
   function endpointFor(
     projectId: string,
     streaming: boolean,
-    targetModel: VertexModelId = modelId
+    targetModel: VertexModelId = modelId,
+    location: VertexTextLocation = primaryLocation
   ): string {
-    // Always `global` on `aiplatform.googleapis.com` (deps.location is ignored);
-    // `us-aiplatform.googleapis.com` / `eu-aiplatform.googleapis.com` return
-    // HTTP 400 INVALID_ARGUMENT ("Invalid hostname").
-    return vertexGenerateUrl(projectId, targetModel, streaming);
+    // global -> aiplatform.googleapis.com; us/eu -> aiplatform.<us|eu>.rep.googleapis.com.
+    return vertexGenerateUrl(projectId, targetModel, streaming, location);
+  }
+
+  /**
+   * Primary request with ONE quick location failover: on a 429 / 503 from the
+   * primary location (before any byte), try the same model once on the first
+   * GOOGLE_VERTEX_FAILOVER_LOCATIONS entry (default `us`) with a headers
+   * deadline of <= 8 s. If that also fails, the ORIGINAL response is returned
+   * so the routed chain moves on to Copilot / the Mac mini. A failed failover
+   * location is skipped for 60 s (dropped for good on 400/404). Timeouts on
+   * the primary never trigger a failover (they already took the full wait).
+   */
+  async function fetchWithLocationFailover(
+    projectId: string,
+    streaming: boolean,
+    init: RequestInit,
+    callerSignal: AbortSignal | undefined,
+    onLocation: (loc: VertexTextLocation) => void
+  ): Promise<Response> {
+    const res = await timedFetch(
+      endpointFor(projectId, streaming),
+      init,
+      callerSignal
+    ).catch((err) => normalizeUpstreamError(err, callerSignal));
+    if (res.ok || (res.status !== 429 && res.status !== 503)) {
+      return res;
+    }
+    const alt = resolveVertexFailoverLocations(
+      primaryLocation,
+      deps?.failoverLocations ?? process.env.GOOGLE_VERTEX_FAILOVER_LOCATIONS
+    )[0];
+    if (!alt || !failoverUsable(alt) || callerSignal?.aborted) {
+      return res;
+    }
+    try {
+      const altRes = await fetchWithStreamTimers(
+        fetcher,
+        endpointFor(projectId, streaming, modelId, alt),
+        init,
+        { firstByteMs, idleMs, callerSignal, headerTimeoutMs: failoverHeaderMs }
+      );
+      if (altRes.ok && (!streaming || altRes.body)) {
+        onLocation(alt);
+        // The primary's error body is no longer needed.
+        await res.body?.cancel().catch(() => undefined);
+        return altRes;
+      }
+      markFailoverFailed(alt, altRes.status);
+      await altRes.body?.cancel().catch(() => undefined);
+    } catch (err) {
+      if (callerSignal?.aborted) {
+        throw err;
+      }
+      markFailoverFailed(alt, null);
+    }
+    return res;
   }
 
   return {
@@ -813,8 +915,9 @@ export function createVertexGeminiAdapter(
       );
       const body = buildVertexRequestBody(modelId, params);
 
-      const res = await timedFetch(
-        endpointFor(projectId, false),
+      const res = await fetchWithLocationFailover(
+        projectId,
+        false,
         {
           method: "POST",
           headers: {
@@ -823,8 +926,9 @@ export function createVertexGeminiAdapter(
           },
           body: JSON.stringify(body),
         },
-        params.abortSignal
-      ).catch((err) => normalizeUpstreamError(err, params.abortSignal));
+        params.abortSignal,
+        () => undefined
+      );
 
       if (!res.ok) {
         const safeCode = await extractSafeVertexErrorCode(res);
@@ -943,8 +1047,11 @@ export function createVertexGeminiAdapter(
       );
       const body = buildVertexRequestBody(modelId, params);
 
-      const res = await timedFetch(
-        endpointFor(projectId, true),
+      // Follow-up requests in this call stay on the location that answered.
+      let callLocation: VertexTextLocation = primaryLocation;
+      const res = await fetchWithLocationFailover(
+        projectId,
+        true,
         {
           method: "POST",
           headers: {
@@ -953,8 +1060,11 @@ export function createVertexGeminiAdapter(
           },
           body: JSON.stringify(body),
         },
-        params.abortSignal
-      ).catch((err) => normalizeUpstreamError(err, params.abortSignal));
+        params.abortSignal,
+        (loc) => {
+          callLocation = loc;
+        }
+      );
 
       if (!res.ok || !res.body) {
         const safeCode = res.ok
@@ -1239,7 +1349,7 @@ export function createVertexGeminiAdapter(
                     tools: nonSearchTools,
                   });
                   const followRes = await timedFetch(
-                    endpointFor(projectId, true),
+                    endpointFor(projectId, true, modelId, callLocation),
                     {
                       method: "POST",
                       headers: {
@@ -1374,7 +1484,7 @@ export function createVertexGeminiAdapter(
                     ],
                   });
                   const subRes = await timedFetch(
-                    endpointFor(projectId, true, targetModel),
+                    endpointFor(projectId, true, targetModel, callLocation),
                     {
                       method: "POST",
                       headers: {

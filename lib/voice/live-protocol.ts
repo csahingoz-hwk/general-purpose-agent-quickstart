@@ -6,6 +6,7 @@
  */
 
 import { LIVE_VOICE_MODEL } from "../ai/google-models";
+import { vertexHostnameForLocation } from "../ai/vertex-location";
 
 export const LIVE_INPUT_SAMPLE_RATE = 16_000;
 export const LIVE_OUTPUT_SAMPLE_RATE = 24_000;
@@ -814,7 +815,7 @@ export function vertexLiveSocketUrl(
   accessToken: string,
   region = "us-central1"
 ): string {
-  return `wss://${encodeURIComponent(region)}-aiplatform.googleapis.com/ws/google.cloud.aiplatform.v1beta1.LlmBidiService/BidiGenerateContent?access_token=${encodeURIComponent(accessToken)}`;
+  return `wss://${vertexHostnameForLocation(region)}/ws/google.cloud.aiplatform.v1beta1.LlmBidiService/BidiGenerateContent?access_token=${encodeURIComponent(accessToken)}`;
 }
 
 /** Normalized AI Gateway Realtime `session-update` message for Gemini 3.8 Live. */

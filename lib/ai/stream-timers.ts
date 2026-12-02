@@ -79,6 +79,12 @@ export async function fetchWithStreamTimers(
     idleMs: number;
     callerSignal?: AbortSignal;
     errorPrefix?: string;
+    /**
+     * Optional shorter deadline for the response HEADERS only (quick location
+     * failover). Once headers arrive the normal first-byte timer restarts for
+     * the body, so a slow-thinking but healthy reply is not cut.
+     */
+    headerTimeoutMs?: number;
   }
 ): Promise<Response> {
   const controller = new AbortController();
@@ -110,13 +116,21 @@ export async function fetchWithStreamTimers(
     return fired ?? err;
   };
 
-  arm("first_byte", opts.firstByteMs);
+  arm(
+    "first_byte",
+    opts.headerTimeoutMs === undefined
+      ? opts.firstByteMs
+      : Math.min(opts.headerTimeoutMs, opts.firstByteMs)
+  );
   let res: Response;
   try {
     res = await fetcher(url, { ...init, signal });
   } catch (err) {
     disarm();
     throw translate(err);
+  }
+  if (opts.headerTimeoutMs !== undefined && res.ok) {
+    arm("first_byte", opts.firstByteMs);
   }
 
   if (!res.ok || !res.body) {

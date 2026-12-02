@@ -17,6 +17,7 @@ import {
   getVertexProjectId,
   getVertexWifAccessToken,
 } from "@/lib/ai/vertex-auth";
+import { vertexHostForLocation } from "@/lib/ai/vertex-location";
 import { containsRestrictedWorkData } from "@/lib/connectors/google-workspace";
 import { createSignedFileToken } from "@/lib/files/signed-url";
 import {
@@ -134,10 +135,9 @@ function authHeaders(auth: MediaAuth): Record<string, string> {
     : { "content-type": "application/json", "x-goog-api-key": auth.apiKey };
 }
 
+/** global / us / eu (`.rep.`) / regional hosts from the shared helper. */
 function vertexHost(location: string): string {
-  return location === "global"
-    ? "https://aiplatform.googleapis.com"
-    : `https://${location}-aiplatform.googleapis.com`;
+  return vertexHostForLocation(location);
 }
 
 function vertexModelUrl(

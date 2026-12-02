@@ -737,7 +737,7 @@ test("Issue 3: Usage page and billing service invent zero $2000/$40 budget or re
 // ---------------------------------------------------------------------------
 // Issue 4: Web search returns real dated results (never empty on Neon 429 / us-eu host / conversational query)
 // ---------------------------------------------------------------------------
-test("Issue 4: Vertex web search uses aiplatform.googleapis.com for global/us/eu, preserves Turkish prompt & publisher domain, recovers via Hydrogen/public search on Neon 429, and extracts focused RSS queries", async () => {
+test("Issue 4: Vertex web search uses the documented host per location (global / us.rep / eu.rep), preserves Turkish prompt & publisher domain, recovers via Hydrogen/public search on Neon 429, and extracts focused RSS queries", async () => {
   // 1) Conversational Turkish/English prompts extract focused search queries (never sending filler words to RSS)
   const aiNewsQueries = extractFocusedSearchQueries(
     "Bana bugünün öne çıkan AI dünyası haberlerinden verir misin?"
@@ -753,7 +753,9 @@ test("Issue 4: Vertex web search uses aiplatform.googleapis.com for global/us/eu
     true
   );
 
-  // 2) Vertex `us` and `eu` locations must use `aiplatform.googleapis.com` (never invalid `us-aiplatform.googleapis.com`)
+  // 2) Phase 5 addendum: `global` -> aiplatform.googleapis.com, `us`/`eu` ->
+  //    aiplatform.<us|eu>.rep.googleapis.com (Google locations doc), never the
+  //    non-existent `us-aiplatform.googleapis.com` / `eu-aiplatform.googleapis.com`.
   const seenUrls: string[] = [];
   for (const loc of ["global", "us", "eu"] as const) {
     const adapter = createVertexGeminiAdapter(NEON, {
@@ -837,8 +839,20 @@ test("Issue 4: Vertex web search uses aiplatform.googleapis.com for global/us/eu
       );
     }
   }
+  assert.equal(seenUrls.length, 3);
+  assert.match(
+    seenUrls[0] ?? "",
+    /^https:\/\/aiplatform\.googleapis\.com\/v1\/projects\/[^/]+\/locations\/global\//
+  );
+  assert.match(
+    seenUrls[1] ?? "",
+    /^https:\/\/aiplatform\.us\.rep\.googleapis\.com\/v1\/projects\/[^/]+\/locations\/us\//
+  );
+  assert.match(
+    seenUrls[2] ?? "",
+    /^https:\/\/aiplatform\.eu\.rep\.googleapis\.com\/v1\/projects\/[^/]+\/locations\/eu\//
+  );
   for (const u of seenUrls) {
-    assert.match(u, /^https:\/\/aiplatform\.googleapis\.com\/v1\//);
     assert.doesNotMatch(u, /^https:\/\/(?:us|eu)-aiplatform\.googleapis\.com/);
   }
 

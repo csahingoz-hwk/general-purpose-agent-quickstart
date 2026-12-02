@@ -5,6 +5,7 @@ import {
   getVertexProjectId,
   getVertexWifAccessToken,
 } from "@/lib/ai/vertex-auth";
+import { vertexPublisherModelUrl } from "@/lib/ai/vertex-location";
 import { containsRestrictedWorkData } from "@/lib/connectors/google-workspace";
 import {
   createPostgresVaultStore,
@@ -193,7 +194,12 @@ export async function transcribeVoiceMemo(opts: {
         message: "Voice transcription couldn't connect to Vertex AI right now.",
       };
     }
-    const vertexUrl = `https://aiplatform.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/locations/global/publishers/google/models/${VOICE_STT_GEMINI_MODEL}:generateContent`;
+    const vertexUrl = vertexPublisherModelUrl({
+      projectId,
+      location: "global",
+      model: VOICE_STT_GEMINI_MODEL,
+      method: "generateContent",
+    });
     const audioBase64 = Buffer.from(opts.bytes).toString("base64");
     const response = await fetchFn(vertexUrl, {
       method: "POST",

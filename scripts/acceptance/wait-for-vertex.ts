@@ -11,6 +11,7 @@ import {
   getVertexProjectId,
   getVertexWifAccessToken,
 } from "../../lib/ai/vertex-auth";
+import { vertexPublisherModelUrl } from "../../lib/ai/vertex-location";
 
 const maxMin = Number(
   process.argv.find((a) => a.startsWith("--max-min="))?.slice(10) ?? "45"
@@ -25,7 +26,12 @@ async function main() {
   for (;;) {
     const token = await getVertexWifAccessToken();
     const res = await fetch(
-      `https://aiplatform.googleapis.com/v1/projects/${encodeURIComponent(project)}/locations/global/publishers/google/models/gemini-4-hydrogen:generateContent`,
+      vertexPublisherModelUrl({
+        projectId: project,
+        location: "global",
+        model: "gemini-4-hydrogen",
+        method: "generateContent",
+      }),
       {
         method: "POST",
         headers: {
