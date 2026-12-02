@@ -25,6 +25,18 @@
  *   node /tmp/sdk7-pg/server.mjs &            # disposable local Postgres
  *   pnpm exec tsx scripts/acceptance/everyday-local.ts [--only=1,3,bg11]
  *
+ * Phase 5 flags (defaults unchanged):
+ *   --port=3102            next dev port (use a free one, e.g. 3105)
+ *   --db=sdk7_tests        throwaway database on 127.0.0.1:55432 (created if missing)
+ *   --gap-sec=15           spacing before each chat case (Vertex per-minute limits)
+ *   --mac-bridge           start next dev with MAC_BRIDGE_URL=http://127.0.0.1:8787
+ *                          and MAC_BRIDGE_SECRET read from ~/.config/gpa-bridge/secret
+ *                          (owner from ~/.config/gpa-bridge/owner); never printed
+ *   --mac-bridge-url=URL   override the bridge URL
+ *   --force-primary-status=429  dev-only hook: every Vertex attempt fails with
+ *                          this status so the backup chain answers for real
+ * Each chat case records `servedBy` / `fallbackFrom` from data-model-used.
+ *
  * Writes scripts/acceptance/out/everyday-report.json (git-ignored).
  */
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
@@ -38,18 +50,40 @@ import {
 } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { config } from "dotenv";
 
 config({ path: ".env.local" });
 
-const PG_URL =
-  "postgres://postgres:synthetic-local-test-password@127.0.0.1:55432/sdk7_tests";
+const argValue = (name: string) =>
+  process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+const DB_NAME = argValue("db") ?? "sdk7_tests";
+if (!/^[a-z][a-z0-9_]{0,40}$/.test(DB_NAME)) {
+  throw new Error("--db must be a simple lowercase database name");
+}
+const PG_ADMIN_URL =
+  "postgres://postgres:synthetic-local-test-password@127.0.0.1:55432/postgres";
+const PG_URL = `postgres://postgres:synthetic-local-test-password@127.0.0.1:55432/${DB_NAME}`;
 const HMAC = "synthetic-everyday-relay-hmac-secret-0001";
 const AUTH_SECRET = "synthetic-everyday-auth-secret-with-at-least-32-chars";
-const OWNER_EMAIL = "owner@example.test";
+const USE_MAC_BRIDGE = process.argv.includes("--mac-bridge");
+const MAC_BRIDGE_CONFIG_DIR = path.join(os.homedir(), ".config", "gpa-bridge");
+function readBridgeFile(name: string): string {
+  try {
+    return readFileSync(path.join(MAC_BRIDGE_CONFIG_DIR, name), "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+// The bridge daemon only accepts its configured owner, so with --mac-bridge
+// the synthetic session belongs to that owner (read locally, never printed).
+const OWNER_EMAIL =
+  (USE_MAC_BRIDGE && readBridgeFile("owner")) || "owner@example.test";
 const OWNER_ID = "97a9a7c5-e220-425d-9589-7e63b607ca75";
-const PORT = 3102;
+const PORT = Number(argValue("port") ?? "3102");
+const GAP_MS = Math.max(0, Number(argValue("gap-sec") ?? "15")) * 1000;
+const FORCE_PRIMARY_STATUS = argValue("force-primary-status");
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const SERVER_LOG = "/tmp/everyday-next.log";
 
@@ -159,6 +193,9 @@ type CaseRecord = {
   guardLogLines?: string[];
   notes: string[];
   extra?: Record<string, unknown>;
+  /** Phase 5: the model that answered and the one it replaced, if any. */
+  servedBy?: string | null;
+  fallbackFrom?: string | null;
 };
 
 type Report = {
@@ -199,7 +236,9 @@ function record(c: CaseRecord) {
     )
       .filter(([, v]) => !v)
       .map(([k]) => `✗${k}`)
-      .join(" ")}`
+      .join(
+        " "
+      )}${c.servedBy ? ` servedBy=${c.servedBy}` : ""}${c.fallbackFrom ? ` (backup for ${c.fallbackFrom})` : ""}`
   );
 }
 
@@ -361,6 +400,17 @@ async function prepareDatabase() {
   if (!PG_URL.includes("@127.0.0.1:55432/")) {
     throw new Error("refusing non-local database");
   }
+  // Throwaway local database: create it when missing (localhost only).
+  const admin = postgres(PG_ADMIN_URL, { max: 1 });
+  try {
+    const rows =
+      await admin`SELECT 1 FROM pg_database WHERE datname = ${DB_NAME}`;
+    if (rows.length === 0) {
+      await admin.unsafe(`CREATE DATABASE "${DB_NAME}"`);
+    }
+  } finally {
+    await admin.end();
+  }
   const mig = spawnSync("pnpm", ["exec", "tsx", "lib/db/migrate.ts"], {
     env: { ...process.env, POSTGRES_URL: PG_URL },
     stdio: ["ignore", "ignore", "pipe"],
@@ -396,6 +446,18 @@ async function startNext(relayUrl: string) {
     NEXT_TELEMETRY_DISABLED: "1",
     PORT: String(PORT),
   };
+  if (USE_MAC_BRIDGE) {
+    const secret = readBridgeFile("secret");
+    if (secret.length < 32) {
+      throw new Error("--mac-bridge: ~/.config/gpa-bridge/secret missing");
+    }
+    env.MAC_BRIDGE_URL = argValue("mac-bridge-url") ?? "http://127.0.0.1:8787";
+    env.MAC_BRIDGE_SECRET = secret;
+  }
+  if (FORCE_PRIMARY_STATUS) {
+    // Dev-only hook (ignored in production): every Vertex attempt fails.
+    env.GPA_TEST_FORCE_PRIMARY_STATUS = FORCE_PRIMARY_STATUS;
+  }
   env.NODE_OPTIONS = undefined;
   nextProc = spawn(
     "node",
@@ -477,6 +539,9 @@ type ChatRun = {
   chunkTypes: Record<string, number>;
   outputs: Array<{ name: string; output: unknown }>;
   browseFetchesPerStep: number[];
+  /** Last data-model-used: the model that actually answered. */
+  servedBy: string | null;
+  fallbackFrom: string | null;
 };
 
 async function chatTurn(opts: {
@@ -516,6 +581,8 @@ async function chatTurn(opts: {
     chunkTypes: {},
     outputs: [],
     browseFetchesPerStep: [],
+    servedBy: null,
+    fallbackFrom: null,
   };
   if (!res.ok || !res.body) {
     run.errorText = `HTTP ${res.status}: ${(await res.text().catch(() => "")).slice(0, 300)}`;
@@ -572,6 +639,15 @@ async function chatTurn(opts: {
       run.approvals.push(tc?.name ?? "unknown");
     } else if (type === "error") {
       run.errorText = String(chunk.errorText ?? "error").slice(0, 400);
+    } else if (type === "data-model-used") {
+      const data = (chunk.data ?? {}) as {
+        modelId?: string;
+        isFallback?: boolean;
+        fallbackFrom?: string;
+      };
+      run.servedBy = data.modelId ?? run.servedBy;
+      run.fallbackFrom =
+        data.isFallback && data.fallbackFrom ? data.fallbackFrom : null;
     }
   };
   for (;;) {
@@ -661,6 +737,8 @@ function chatRecord(
         : "none",
     notes: [],
     extra: { chunkTypes: run.chunkTypes },
+    servedBy: run.servedBy,
+    fallbackFrom: run.fallbackFrom,
     ...extra,
   };
 }
@@ -680,8 +758,8 @@ async function runChatCase(opts: {
   blockedOnUser?: (run: ChatRun) => boolean;
 }): Promise<ChatRun> {
   console.log(`[chat] ${opts.id}`);
-  // Spacing keeps the pass under Vertex per-minute limits.
-  await sleep(15_000);
+  // Spacing keeps the pass under Vertex per-minute limits (--gap-sec).
+  await sleep(GAP_MS);
   relay.mode = opts.relayMode ?? "pages";
   const hitsBefore = relay.hits.length;
   const offset = logSize();
