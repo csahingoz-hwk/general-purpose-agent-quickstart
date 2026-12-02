@@ -1291,11 +1291,11 @@ test("Fix 5: Gemini 4 Neon ('gemini-4-neon') replaces Argon everywhere — globa
     `Expected @google/genai >= 2.32.0, got ${genaiPkg.version}`
   );
 
-  // 3. Location must be global (or us/eu), never europe-west2
+  // 3. Location is always global (Phase 5: us/eu/regional are ignored), never europe-west2
   assert.equal(resolveVertexLocation(undefined), "global");
   assert.equal(resolveVertexLocation("global"), "global");
-  assert.equal(resolveVertexLocation("us"), "us");
-  assert.equal(resolveVertexLocation("eu"), "eu");
+  assert.equal(resolveVertexLocation("us"), "global");
+  assert.equal(resolveVertexLocation("eu"), "global");
   assert.equal(
     resolveVertexLocation("europe-west2"),
     "global",

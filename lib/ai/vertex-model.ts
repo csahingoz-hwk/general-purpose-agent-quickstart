@@ -662,21 +662,35 @@ function buildGroundingSearchResults(
   return { queries, results };
 }
 
-export const ALLOWED_VERTEX_LOCATIONS = ["global", "us", "eu"] as const;
+export const ALLOWED_VERTEX_LOCATIONS = ["global"] as const;
 export type AllowedVertexLocation = (typeof ALLOWED_VERTEX_LOCATIONS)[number];
 
 /**
- * Gemini 4 Neon requires `global` (or multi-region `us`/`eu`); regional endpoints
- * like `europe-west2` are never used.
+ * Gemini 4 text calls always use the `global` endpoint. Phase 5: a stray
+ * `GOOGLE_VERTEX_LOCATION` (regional like `europe-west2`, or the `us` / `eu`
+ * multi-regions) can no longer pin a region; regional endpoints carry their
+ * own, smaller per-region quota. The argument is accepted and ignored so
+ * existing call sites keep compiling.
  */
 export function resolveVertexLocation(
-  raw = process.env.GOOGLE_VERTEX_LOCATION
+  _raw: string | undefined = process.env.GOOGLE_VERTEX_LOCATION
 ): AllowedVertexLocation {
-  const clean = (raw ?? "").trim().toLowerCase();
-  if (clean === "global" || clean === "us" || clean === "eu") {
-    return clean;
-  }
   return "global";
+}
+
+/** Global Vertex host (never a `<region>-aiplatform.googleapis.com` host). */
+export const VERTEX_GLOBAL_HOST = "aiplatform.googleapis.com";
+
+/** The exact URL every Gemini text call (chat, executor, voice handoff) uses. */
+export function vertexGenerateUrl(
+  projectId: string,
+  modelId: string,
+  streaming: boolean
+): string {
+  const action = streaming
+    ? "streamGenerateContent?alt=sse"
+    : "generateContent";
+  return `https://${VERTEX_GLOBAL_HOST}/v1/projects/${encodeURIComponent(projectId)}/locations/${resolveVertexLocation()}/publishers/google/models/${encodeURIComponent(modelId)}:${action}`;
 }
 
 export function createVertexGeminiAdapter(
@@ -770,17 +784,10 @@ export function createVertexGeminiAdapter(
     streaming: boolean,
     targetModel: VertexModelId = modelId
   ): string {
-    const encodedProject = encodeURIComponent(projectId);
-    const encodedModel = encodeURIComponent(targetModel);
-    const loc = resolveVertexLocation(deps?.location);
-    // Vertex multi-region locations (`global`, `us`, `eu`) all route through
-    // `aiplatform.googleapis.com`; `us-aiplatform.googleapis.com` / `eu-aiplatform.googleapis.com`
-    // return HTTP 400 INVALID_ARGUMENT ("Invalid hostname").
-    const host = "aiplatform.googleapis.com";
-    const action = streaming
-      ? "streamGenerateContent?alt=sse"
-      : "generateContent";
-    return `https://${host}/v1/projects/${encodedProject}/locations/${loc}/publishers/google/models/${encodedModel}:${action}`;
+    // Always `global` on `aiplatform.googleapis.com` (deps.location is ignored);
+    // `us-aiplatform.googleapis.com` / `eu-aiplatform.googleapis.com` return
+    // HTTP 400 INVALID_ARGUMENT ("Invalid hostname").
+    return vertexGenerateUrl(projectId, targetModel, streaming);
   }
 
   return {

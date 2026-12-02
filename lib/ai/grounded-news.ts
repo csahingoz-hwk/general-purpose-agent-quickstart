@@ -10,6 +10,7 @@ import {
   getVertexWifAccessToken,
   isVertexWifConfigured,
 } from "./vertex-auth";
+import { vertexGenerateUrl } from "./vertex-model";
 
 const SYNTHETIC_FIXTURE_HINT_RE =
   /\b(?:fictional|synthetic|mock\s+data|demo\s+inbox|lorem\s+ipsum)\b|(?<![\p{L}])(?:hayal[iî]|kurgusal|örnek\s+şablon)(?![\p{L}])/iu;
@@ -343,11 +344,7 @@ export async function fetchGroundedNewsBriefing(
       ? await deps.getAccessToken()
       : await getVertexWifAccessToken(fetcher);
     const effectiveProject = projectId ?? "vertex-project";
-    const endpoint = `https://aiplatform.googleapis.com/v1/projects/${encodeURIComponent(
-      effectiveProject
-    )}/locations/global/publishers/google/models/${encodeURIComponent(
-      HYDROGEN
-    )}:generateContent`;
+    const endpoint = vertexGenerateUrl(effectiveProject, HYDROGEN, false);
 
     const res = await fetcher(endpoint, {
       method: "POST",
