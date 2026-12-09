@@ -8,6 +8,10 @@ import {
   runServerWebSearch,
   type ServerWebSearchDeps,
 } from "@/lib/ai/tools/shared-registry";
+import {
+  createStudioWorkerTool,
+  resolveStudioWorkerConfig,
+} from "@/lib/ai/tools/studio-worker";
 import type { MemoryStore } from "@/lib/memory/store";
 import {
   applyOwnerPoliciesToToolSet,
@@ -147,6 +151,15 @@ export function buildTaskToolSet(opts: {
     if (!TASK_EXCLUDED_TOOLS.has(name)) {
       tools[name] = t;
     }
+  }
+  const studioConfig = resolveStudioWorkerConfig();
+  if (studioConfig) {
+    tools.runStudioJob = createStudioWorkerTool({
+      config: studioConfig,
+      userId: task.userId,
+      taskPrompt: task.prompt,
+      fetchImpl: opts.fetchImpl,
+    });
   }
   // Phase 4 real sends (hard floor): the task pauses on an Approval row.
   if (isConnectorSendsEnabled()) {

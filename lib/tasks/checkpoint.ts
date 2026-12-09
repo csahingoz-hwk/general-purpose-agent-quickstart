@@ -1,4 +1,8 @@
 import type { ModelMessage } from "ai";
+import {
+  createSignedFileToken,
+  verifySignedFileToken,
+} from "@/lib/files/signed-url";
 
 /**
  * What the executor saves on the `BackgroundTask` row after every model step
@@ -166,17 +170,89 @@ export function toJsonSafe(value: unknown): unknown {
   }
 }
 
-/**
- * What the Tasks UI and task APIs return: the row without the raw model
- * conversation (which can hold tool outputs), plus the pending approval.
- */
-export function toPublicTask<T extends { checkpoint: unknown; prompt: string }>(
-  task: T
-): Omit<T, "checkpoint"> & {
-  awaitingApproval: TaskCheckpoint["awaitingApproval"];
-  modelCalls: number;
-  toolSteps: number;
-} {
+const FILE_OUTPUT_TOOLS = new Set([
+  "buildHtmlPageOrDashboard",
+  "cloudExportFileToChat",
+  "generateInfographic",
+  "runStudioJob",
+]);
+const PRIVATE_DOWNLOAD =
+  /^\/api\/files\/([\w-]+\.[\w-]+)(?:\?disposition=attachment)?$/;
+
+type FileResult = {
+  status?: unknown;
+  downloadUrl?: unknown;
+  artifacts?: unknown;
+} | null;
+
+function downloadCandidates(result: FileResult): unknown[] {
+  if (result?.status === "verified" && Array.isArray(result.artifacts)) {
+    return result.artifacts
+      .slice(0, 8)
+      .map((artifact) => artifact?.downloadUrl);
+  }
+  return result?.status === "ok" ? [result.downloadUrl] : [];
+}
+
+export function latestStudioCheck(messages: ModelMessage[]) {
+  for (const message of messages.toReversed()) {
+    if (message.role !== "tool") {
+      continue;
+    }
+    const studio = message.content.findLast(
+      (part) => part.type === "tool-result" && part.toolName === "runStudioJob"
+    );
+    if (studio?.type === "tool-result") {
+      return studio.output.type === "json" &&
+        (studio.output.value as FileResult)?.status === "verified"
+        ? "verified"
+        : "failed";
+    }
+  }
+  return null;
+}
+
+function taskDownloads(checkpoint: TaskCheckpoint, userId: string) {
+  const files = new Map<string, { filename: string; href: string }>();
+  for (const message of checkpoint.messages) {
+    if (message.role !== "tool") {
+      continue;
+    }
+    for (const part of message.content) {
+      if (
+        part.type !== "tool-result" ||
+        !FILE_OUTPUT_TOOLS.has(part.toolName) ||
+        part.output.type !== "json"
+      ) {
+        continue;
+      }
+      for (const url of downloadCandidates(part.output.value as FileResult)) {
+        const token =
+          typeof url === "string" ? PRIVATE_DOWNLOAD.exec(url)?.[1] : undefined;
+        if (!token) {
+          continue;
+        }
+        // A stored tool result can renew its download only for the task owner.
+        const verified = verifySignedFileToken(token, {
+          expectedUserId: userId,
+          ignoreExpiry: true,
+        });
+        if (verified.valid) {
+          files.set(verified.payload.fid, {
+            filename: verified.payload.name,
+            href: `/api/files/${createSignedFileToken(verified.payload)}?disposition=attachment`,
+          });
+        }
+      }
+    }
+  }
+  return [...files.values()];
+}
+
+/** Owner-facing task read model. Raw checkpoint contents remain server-side. */
+export function toPublicTask<
+  T extends { checkpoint: unknown; prompt: string; userId: string },
+>(task: T) {
   const { checkpoint, ...rest } = task;
   const cp = readCheckpoint(checkpoint, task.prompt);
   return {
@@ -184,5 +260,6 @@ export function toPublicTask<T extends { checkpoint: unknown; prompt: string }>(
     awaitingApproval: cp.awaitingApproval,
     modelCalls: cp.modelCalls,
     toolSteps: cp.toolSteps,
+    downloads: taskDownloads(cp, task.userId),
   };
 }

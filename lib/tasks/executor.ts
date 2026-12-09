@@ -28,6 +28,7 @@ import { runWithVaultUseContext } from "@/lib/vault/secret-use";
 import {
   finalAssistantText,
   initialCheckpoint,
+  latestStudioCheck,
   pendingToolCalls,
   readCheckpoint,
   type TaskCheckpoint,
@@ -192,6 +193,7 @@ export const DEFAULT_LEASE_MS = 15 * 60 * 1000;
 const CHILD_POLL_SECONDS = 30;
 const TERMINAL = new Set(["succeeded", "failed", "cancelled"]);
 export const DEFAULT_STEP_RESERVE_MS = 120 * 1000;
+const STUDIO_STEP_RESERVE_MS = 150 * 1000;
 /**
  * Hard cap on model steps per task run (counted across slices, like chat's
  * MAX_AGENT_STEPS). The last allowed step is text-only, so the owner always
@@ -318,6 +320,7 @@ export async function runTaskSlice(
   opts: RunSliceOptions
 ): Promise<SliceResult> {
   const now = deps.now ?? Date.now;
+  const initialTimeRemaining = opts.deadlineAt - now();
   const owner = opts.owner ?? `slice-${randomUUID()}`;
   const leaseMs = opts.leaseMs ?? DEFAULT_LEASE_MS;
   const reserve = opts.stepReserveMs ?? DEFAULT_STEP_RESERVE_MS;
@@ -437,7 +440,13 @@ export async function runTaskSlice(
   try {
     const tools = await deps.buildTools(task);
     const schemas = schemaOnlyTools(tools);
-    const system = (deps.systemPrompt ?? defaultTaskSystemPrompt)(task, locale);
+    const baseSystem = (deps.systemPrompt ?? defaultTaskSystemPrompt)(
+      task,
+      locale
+    );
+    const system = tools.runStudioJob
+      ? `${baseSystem}\nFor requested standalone HTML or Blender deliverables, use runStudioJob. If checks fail, use the report to repair the source once. Deliver the files from a verified run through Tasks.`
+      : baseSystem;
 
     const save = async (stepMessage?: string): Promise<boolean> => {
       const saved = await store.saveProgress({
@@ -517,7 +526,12 @@ export async function runTaskSlice(
       const pending = pendingToolCalls(cp.messages);
       if (pending.length > 0) {
         for (const call of pending) {
-          if (now() + reserve > opts.deadlineAt) {
+          const toolReserve =
+            call.toolName === "runStudioJob" &&
+            initialTimeRemaining > STUDIO_STEP_RESERVE_MS
+              ? Math.max(reserve, STUDIO_STEP_RESERVE_MS)
+              : reserve;
+          if (now() + toolReserve > opts.deadlineAt) {
             return await continueLater(copy.taskSliceContinues, 0, "deadline");
           }
           const tool = (tools as Record<string, unknown>)[call.toolName] as
@@ -774,6 +788,12 @@ export async function runTaskSlice(
           return await finish("failed", {
             stepMessage: copy.taskNoModelReply,
             error: copy.taskNoModelReply,
+          });
+        }
+        if (latestStudioCheck(cp.messages) === "failed") {
+          return await finish("failed", {
+            stepMessage: copy.taskStudioUnverified,
+            error: copy.taskStudioUnverified,
           });
         }
         return await finish("succeeded", {

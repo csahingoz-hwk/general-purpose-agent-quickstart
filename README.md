@@ -519,7 +519,13 @@ This should be boring. The code stays the same; production just needs the right 
    vercel deploy --prod
    ```
 
-   Migrations run during the build via `tsx lib/db/migrate && next build`.
+   Vercel production builds apply database migrations and run the live checks.
+   Preview and local builds compile the application. Run `pnpm db:migrate`
+   explicitly for a local or isolated preview database.
+
+   Run `pnpm check:live` with the intended service configuration to check Cloud
+   Computer isolation, Redis, Vertex, live voice, and Google Workspace. The
+   checks can wake the VM, use inference credits, and read the owner's inbox.
 
 2. In Vercel, open **Project → Settings → Environment Variables → Production** and set:
 

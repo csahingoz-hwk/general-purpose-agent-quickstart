@@ -130,6 +130,7 @@ export const TOOL_ACTION_CLASSES: Readonly<Record<string, ToolClassEntry>> = {
   delegateSubtask: privateWrite,
   enqueueBackgroundTask: privateWrite,
   buildHtmlPageOrDashboard: privateWrite,
+  runStudioJob: privateWrite,
   generateInfographic: privateWrite,
   createExcalidrawDiagram: privateWrite,
   generateImageAsset: privateWrite,

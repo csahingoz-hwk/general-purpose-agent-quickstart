@@ -6,8 +6,7 @@
 #   (or: gcloud builds submit --config ops/cloudrun/cloudbuild.yaml)
 #
 # The image build never touches a database: it runs `next build` through
-# scripts/build.ts only, NOT `pnpm build` (which runs lib/db/migrate and live
-# self-checks). Migrations are a separate, explicit step (see README.md).
+# scripts/build.ts directly. Migrations are a separate, explicit step (see README.md).
 # No secrets are baked in; Cloud Run injects env / Secret Manager values.
 
 ARG NODE_VERSION=24-bookworm-slim

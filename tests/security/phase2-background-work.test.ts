@@ -234,6 +234,45 @@ test("executor: model step -> tool -> final answer; succeeded only with a real m
   assert.equal(lastSeen.at(-1)?.role, "tool");
 });
 
+test("executor marks a Studio task complete only after the last check passed", async () => {
+  for (const repair of [false, true]) {
+    const store = createInMemoryTaskStore();
+    const task = await newTask(store, "Build a standalone dashboard.");
+    const input = {
+      kind: "html",
+      source: "<!doctype html><title>Test</title>",
+    };
+    const steps: Script = [
+      { calls: [{ id: "first", name: "runStudioJob", input }] },
+      ...(repair
+        ? [{ calls: [{ id: "repair", name: "runStudioJob", input }] }]
+        : []),
+      { text: "The dashboard is ready." },
+    ];
+    const model = scriptedModel(steps);
+    const checkResults = repair
+      ? ["failed_checks", "verified"]
+      : ["failed_checks"];
+    const result = await runTaskSlice(
+      deps(store, model.step, {
+        buildTools: () => ({
+          runStudioJob: tool({
+            description: "Test Studio result handling",
+            inputSchema: z.object({ kind: z.string(), source: z.string() }),
+            execute: () => Promise.resolve({ status: checkResults.shift() }),
+          }),
+        }),
+      }),
+      { taskId: task.id, deadlineAt: FAR() }
+    );
+    assert.equal(result.outcome, repair ? "succeeded" : "failed");
+    assert.equal(
+      result.task?.error ?? null,
+      repair ? null : getCopy("en").taskStudioUnverified
+    );
+  }
+});
+
 test("no fake success: an empty reply fails, runtimes that don't exist fail fast (EN/TR), delegateTask never returns succeeded", async () => {
   const store = createInMemoryTaskStore();
   const empty = await newTask(store);

@@ -19,6 +19,7 @@ type TaskRow = {
   status: string;
   steps: TaskStep[];
   output: string | null;
+  downloads?: { filename: string; href: string }[];
   error: string | null;
   createdAt: string;
   finishedAt: string | null;
@@ -49,6 +50,31 @@ function statusLabel(copy: UiCopy, status: string): string {
   }
 }
 
+function TaskDownloads({
+  files,
+  label,
+}: {
+  files: NonNullable<TaskRow["downloads"]>;
+  label: string;
+}) {
+  return (
+    <ul className="mt-3 flex flex-wrap gap-2">
+      {files.map((file) => (
+        <li className="min-w-0" key={file.href}>
+          <a
+            aria-label={`${label} ${file.filename}`}
+            className="flex min-h-11 items-center wrap-anywhere rounded-lg border border-[color:var(--hairline)] px-3 text-sm hover:bg-muted"
+            download={file.filename}
+            href={`${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}${file.href}`}
+          >
+            {file.filename}
+          </a>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function TaskCard({
   task,
   childTasks,
@@ -69,11 +95,12 @@ function TaskCard({
     <li className="rounded-xl border border-[color:var(--hairline)] bg-card p-4">
       <div className="flex items-start justify-between gap-3">
         <button
+          aria-expanded={open}
           className="min-w-0 text-left"
           onClick={() => setOpen((v) => !v)}
           type="button"
         >
-          <p className="truncate font-medium text-[15px]">{task.title}</p>
+          <p className="wrap-anywhere font-medium text-[15px]">{task.title}</p>
           <p className="mt-0.5 text-muted-foreground text-xs">
             {statusLabel(copy, task.status)} ·{" "}
             {new Date(task.createdAt).toLocaleString()}
@@ -110,6 +137,9 @@ function TaskCard({
           {task.output}
         </p>
       ) : null}
+      {task.downloads?.length ? (
+        <TaskDownloads files={task.downloads} label={copy.cloudDownload} />
+      ) : null}
       {task.error ? (
         <p className="mt-3 text-red-600 text-sm">{task.error}</p>
       ) : null}
@@ -135,6 +165,12 @@ function TaskCard({
                 {childTasks.map((c) => (
                   <li key={c.id}>
                     {c.title} — {statusLabel(copy, c.status)}
+                    {c.downloads?.length ? (
+                      <TaskDownloads
+                        files={c.downloads}
+                        label={copy.cloudDownload}
+                      />
+                    ) : null}
                   </li>
                 ))}
               </ul>
