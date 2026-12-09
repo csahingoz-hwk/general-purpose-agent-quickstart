@@ -18,7 +18,7 @@ const signingSecret = "synthetic-file-signing-secret";
 const source = "<!doctype html><title>Studio</title><p>Rendered</p>";
 const input = { kind: "html" as const, source };
 const config = { endpoint: "https://worker.example/studio/run", secret };
-const options = { toolCallId: "studio-1", messages: [], context: undefined };
+const options = { toolCallId: "studio-1", messages: [], context: {} };
 
 async function executeStudio(
   studio: ReturnType<typeof createStudioWorkerTool>,
@@ -197,7 +197,7 @@ test("failed or mismatched Studio evidence never writes and the repair limit sur
     },
   ];
   const second = await executeStudio(buildStudio(), input, {
-    context: undefined,
+    context: {},
     toolCallId: "studio-2",
     messages,
   });
@@ -216,7 +216,7 @@ test("failed or mismatched Studio evidence never writes and the repair limit sur
   assert.equal(
     (
       await executeStudio(buildStudio(), input, {
-        context: undefined,
+        context: {},
         toolCallId: "studio-3",
         messages,
       })
