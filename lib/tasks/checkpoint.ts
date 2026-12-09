@@ -175,6 +175,8 @@ const FILE_OUTPUT_TOOLS = new Set([
   "cloudExportFileToChat",
   "generateInfographic",
 ]);
+const PRIVATE_DOWNLOAD =
+  /^\/api\/files\/([\w-]+\.[\w-]+)(?:\?disposition=attachment)?$/;
 
 function taskDownloads(checkpoint: TaskCheckpoint, userId: string) {
   const files = new Map<string, { filename: string; href: string }>();
@@ -196,7 +198,7 @@ function taskDownloads(checkpoint: TaskCheckpoint, userId: string) {
       } | null;
       const token =
         result?.status === "ok" && typeof result.downloadUrl === "string"
-          ? /^\/api\/files\/([\w-]+\.[\w-]+)$/.exec(result.downloadUrl)?.[1]
+          ? PRIVATE_DOWNLOAD.exec(result.downloadUrl)?.[1]
           : undefined;
       if (!token) {
         continue;

@@ -43,6 +43,13 @@ test("task reads renew owner-only downloads from signed tool results", () => {
     };
     const expired = createSignedFileToken({ ...file, nowMs: 0 });
     const otherOwner = createSignedFileToken({ ...file, uid: "another-owner" });
+    const infographic = createSignedFileToken({
+      ...file,
+      fid: "infographic-file",
+      name: "infographic.png",
+      ct: "image/png",
+      ref: "pg:infographic-file",
+    });
     const checkpoint = initialCheckpoint("Build a dashboard");
     checkpoint.messages.push({
       role: "tool",
@@ -51,6 +58,7 @@ test("task reads renew owner-only downloads from signed tool results", () => {
         `/api/files/${otherOwner}`,
         `https://example.test/api/files/${expired}`,
         "/api/files/fake.signature",
+        `/api/files/${infographic}?disposition=attachment`,
       ].map((downloadUrl, index) => ({
         type: "tool-result",
         toolName: "buildHtmlPageOrDashboard",
@@ -64,7 +72,10 @@ test("task reads renew owner-only downloads from signed tool results", () => {
       prompt: "Build a dashboard",
     });
     assert.equal("checkpoint" in task, false);
-    assert.equal(task.downloads.length, 1);
+    assert.deepEqual(
+      task.downloads.map((download) => download.filename),
+      ["dashboard.html", "infographic.png"]
+    );
     const download = task.downloads[0];
     assert.equal(download.filename, "dashboard.html");
     assert.ok(download.href.endsWith("?disposition=attachment"));

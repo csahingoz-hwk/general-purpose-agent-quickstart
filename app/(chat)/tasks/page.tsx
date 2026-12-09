@@ -120,7 +120,7 @@ function TaskCard({
                 aria-label={`${copy.cloudDownload} ${file.filename}`}
                 className="flex min-h-11 items-center wrap-anywhere rounded-lg border border-[color:var(--hairline)] px-3 text-sm hover:bg-muted"
                 download={file.filename}
-                href={file.href}
+                href={`${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}${file.href}`}
               >
                 {file.filename}
               </a>
