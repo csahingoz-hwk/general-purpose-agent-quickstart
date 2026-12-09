@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromium, expect, type Page } from "@playwright/test";
 import { encode } from "next-auth/jwt";
+import { AUTO_MODEL_ID, HYDROGEN_ID, NEON_ID } from "../lib/ai/catalog";
+import { computeModelAvailability } from "../lib/ai/catalog/availability";
 import { createFictionalInbox } from "../lib/ai/tools/demo-inbox";
 
 // Optional local override for environments with a preinstalled Chromium.
@@ -16,6 +18,26 @@ const origin = "http://localhost:3100";
 const owner = "owner@example.test";
 const secret = "synthetic-readiness-ui-secret-with-at-least-32-characters";
 const userId = "97a9a7c5-e220-425d-9589-7e63b607ca75";
+
+const readyModelEntries = computeModelAvailability({
+  vertexReady: true,
+  copilotReady: false,
+  macBridgeOnline: false,
+});
+const readyModelResponse = {
+  status: "ready",
+  entries: readyModelEntries,
+  defaultModelId: HYDROGEN_ID,
+  checkedAt: "2026-12-09T00:00:00Z",
+  models: readyModelEntries
+    .filter((entry) => entry.available && entry.id !== AUTO_MODEL_ID)
+    .map((entry) => ({
+      id: entry.id,
+      name: entry.label.en,
+      provider: "google",
+    })),
+  capabilities: {},
+};
 
 test("phone-sized readiness, selection and failed-send preservation", async () => {
   const browser = await launchBrowser();
@@ -75,7 +97,14 @@ test("phone-sized readiness, selection and failed-send preservation", async () =
       await page.getByTestId("send-button").last().isDisabled(),
       true
     );
-    assert.equal(await page.getByTestId("model-selector").count(), 0);
+    const picker = page.getByTestId("model-selector");
+    await expect(picker).toHaveAttribute("data-available", "false");
+    await picker.click();
+    await expect(
+      page.getByTestId(`model-option-${HYDROGEN_ID}`)
+    ).toHaveAttribute("aria-disabled", "true");
+    await expect(page.getByRole("option", { disabled: false })).toHaveCount(0);
+    await page.keyboard.press("Escape");
     assert.equal(
       await page.getByText("Activate AI Gateway", { exact: true }).count(),
       0
@@ -86,26 +115,7 @@ test("phone-sized readiness, selection and failed-send preservation", async () =
 
     await page.route("**/api/models", (route) =>
       route.fulfill({
-        json: {
-          status: "ready",
-          defaultModelId: "openai/gpt-oss-20b",
-          checkedAt: "2026-11-08T15:00:00Z",
-          models: [
-            {
-              id: "openai/gpt-oss-20b",
-              name: "Everyday chat",
-              provider: "groq",
-              description: "GPT OSS 20B · free-account quota applies",
-            },
-            {
-              id: "openai/gpt-oss-120b",
-              name: "Detailed chat",
-              provider: "groq",
-              description: "GPT OSS 120B · free-account quota applies",
-            },
-          ],
-          capabilities: {},
-        },
+        json: readyModelResponse,
       })
     );
     await page.reload();
@@ -117,11 +127,9 @@ test("phone-sized readiness, selection and failed-send preservation", async () =
     );
     await page.getByTestId("model-selector").click();
     // Exercise model selection without depending on popover animation stability.
-    await page
-      .getByRole("option", { name: /Detailed chat/ })
-      .dispatchEvent("click");
+    await page.getByTestId(`model-option-${NEON_ID}`).dispatchEvent("click");
     await expect(page.getByTestId("model-selector")).toHaveText(
-      "Detailed chat"
+      "Gemini 4 Neon"
     );
     assert.equal(
       await page.getByText("Claude Sonnet 4.6", { exact: true }).count(),
@@ -445,20 +453,7 @@ test("personal shell: no vendor CTA, private status, usage replaces chat, no ove
         });
         await page.route("**/api/models", (route) =>
           route.fulfill({
-            json: {
-              status: "ready",
-              defaultModelId: "openai/gpt-oss-20b",
-              checkedAt: "2026-11-08T15:00:00Z",
-              models: [
-                {
-                  id: "openai/gpt-oss-20b",
-                  name: "Everyday chat",
-                  provider: "groq",
-                  description: "GPT OSS 20B · free-account quota applies",
-                },
-              ],
-              capabilities: {},
-            },
+            json: readyModelResponse,
           })
         );
         await page.route("**/api/usage", (route) =>
@@ -706,26 +701,7 @@ test("composer and actions: 16px text, bounded growth, touch targets, visible ac
         );
         await page.route("**/api/models", (route) =>
           route.fulfill({
-            json: {
-              status: "ready",
-              defaultModelId: "openai/gpt-oss-20b",
-              checkedAt: "2026-11-08T15:00:00Z",
-              models: [
-                {
-                  id: "openai/gpt-oss-20b",
-                  name: "Everyday chat",
-                  provider: "groq",
-                  description: "GPT OSS 20B · free-account quota applies",
-                },
-                {
-                  id: "openai/gpt-oss-120b",
-                  name: "Detailed chat",
-                  provider: "groq",
-                  description: "GPT OSS 120B · free-account quota applies",
-                },
-              ],
-              capabilities: {},
-            },
+            json: readyModelResponse,
           })
         );
         const shot = async (name: string) => {
@@ -815,12 +791,15 @@ test("composer and actions: 16px text, bounded growth, touch targets, visible ac
           // so clear it before opening the saved conversation.
           await input.fill("");
 
-          // Model menu: two plain choices with a one-line explanation.
+          // Model menu: Auto and the two ready cloud models have plain labels.
           await page.getByTestId("model-selector").click();
-          await expect(page.getByRole("option")).toHaveCount(2);
           await expect(
-            page.getByText("GPT OSS 20B · free-account quota applies")
+            page.getByRole("option", { disabled: false })
+          ).toHaveCount(3);
+          await expect(
+            page.getByTestId(`model-option-${NEON_ID}`)
           ).toBeVisible();
+          await expect(page.getByText("Quick everyday answers")).toBeVisible();
           assert.equal(
             await page.getByPlaceholder("Search ready models…").count(),
             0
@@ -969,20 +948,7 @@ test("voice dictation works out-of-the-box via Web Speech API without server key
     );
     await page.route("**/api/models", (route) =>
       route.fulfill({
-        json: {
-          status: "ready",
-          defaultModelId: "openai/gpt-oss-20b",
-          checkedAt: "2026-11-08T15:00:00Z",
-          models: [
-            {
-              id: "openai/gpt-oss-20b",
-              name: "Everyday chat",
-              provider: "groq",
-              description: "GPT OSS 20B",
-            },
-          ],
-          capabilities: {},
-        },
+        json: readyModelResponse,
       })
     );
 
@@ -1102,26 +1068,7 @@ test("owner credentials vault, sticky subpage header, and teammate chat wiring w
     );
     await page.route("**/api/models", (route) =>
       route.fulfill({
-        json: {
-          status: "ready",
-          defaultModelId: "gpt-6-luna",
-          checkedAt: "2026-11-17T10:00:00Z",
-          models: [
-            {
-              id: "gpt-6-luna",
-              name: "Everyday chat",
-              provider: "openai",
-              description: "GPT-6 Luna",
-            },
-            {
-              id: "gpt-6.1-terra",
-              name: "Detailed chat",
-              provider: "openai",
-              description: "GPT-6.1 Terra",
-            },
-          ],
-          capabilities: {},
-        },
+        json: readyModelResponse,
       })
     );
     await page.route("**/api/chat", (route) => {
@@ -1173,7 +1120,7 @@ test("owner credentials vault, sticky subpage header, and teammate chat wiring w
     // Verify /setup Setup checklist renders plain-English items, status dots, and zero raw key inputs
     await page.getByRole("link", { name: "Setup", exact: true }).click();
     await page.waitForURL("**/setup");
-    await page.getByRole("heading", { name: "Setup checklist" }).waitFor();
+    await page.getByRole("heading", { name: "Setup", exact: true }).waitFor();
     assert.equal(
       await page.locator('input[type="password"]').count(),
       0,
@@ -1284,7 +1231,11 @@ test("Turkish browser locale defaults document title, status texts, and aria-lab
     await expect(page.getByTestId("model-readiness-status")).toContainText(
       "Sohbet kurulumu henüz tamamlanmadı"
     );
-    await expect(page.getByText("Sohbet hazır değil")).toBeVisible();
+    await expect(page.getByTestId("model-selector")).toHaveAttribute(
+      "aria-label",
+      "Yanıt tarzı: Otomatik"
+    );
+    await expect(page.getByTestId("send-button").last()).toBeDisabled();
     await expect(page.getByTestId("home-location-trigger")).toHaveAttribute(
       "aria-label",
       "Sohbet seçenekleri"
@@ -1303,20 +1254,7 @@ test("Turkish browser locale defaults document title, status texts, and aria-lab
     // 2. Ready models + live voice -> "Canlı sesli sohbet" aria-label
     await page.route("**/api/models", (route) =>
       route.fulfill({
-        json: {
-          status: "ready",
-          defaultModelId: "openai/gpt-oss-20b",
-          checkedAt: "2026-11-19T06:00:00Z",
-          models: [
-            {
-              id: "openai/gpt-oss-20b",
-              name: "Everyday chat",
-              provider: "groq",
-              description: "GPT OSS 20B",
-            },
-          ],
-          capabilities: {},
-        },
+        json: readyModelResponse,
       })
     );
     await page.route("**/api/voice/transcribe", (route) =>

@@ -1,4 +1,8 @@
 import type { ModelMessage } from "ai";
+import {
+  createSignedFileToken,
+  verifySignedFileToken,
+} from "@/lib/files/signed-url";
 
 /**
  * What the executor saves on the `BackgroundTask` row after every model step
@@ -166,17 +170,58 @@ export function toJsonSafe(value: unknown): unknown {
   }
 }
 
-/**
- * What the Tasks UI and task APIs return: the row without the raw model
- * conversation (which can hold tool outputs), plus the pending approval.
- */
-export function toPublicTask<T extends { checkpoint: unknown; prompt: string }>(
-  task: T
-): Omit<T, "checkpoint"> & {
-  awaitingApproval: TaskCheckpoint["awaitingApproval"];
-  modelCalls: number;
-  toolSteps: number;
-} {
+const FILE_OUTPUT_TOOLS = new Set([
+  "buildHtmlPageOrDashboard",
+  "cloudExportFileToChat",
+  "generateInfographic",
+]);
+
+function taskDownloads(checkpoint: TaskCheckpoint, userId: string) {
+  const files = new Map<string, { filename: string; href: string }>();
+  for (const message of checkpoint.messages) {
+    if (message.role !== "tool") {
+      continue;
+    }
+    for (const part of message.content) {
+      if (
+        part.type !== "tool-result" ||
+        !FILE_OUTPUT_TOOLS.has(part.toolName) ||
+        part.output.type !== "json"
+      ) {
+        continue;
+      }
+      const result = part.output.value as {
+        status?: unknown;
+        downloadUrl?: unknown;
+      } | null;
+      const token =
+        result?.status === "ok" && typeof result.downloadUrl === "string"
+          ? /^\/api\/files\/([\w-]+\.[\w-]+)$/.exec(result.downloadUrl)?.[1]
+          : undefined;
+      if (!token) {
+        continue;
+      }
+      // Only a stored, signed tool result belonging to the authenticated task
+      // owner can renew its download. The file endpoint still enforces expiry.
+      const verified = verifySignedFileToken(token, {
+        expectedUserId: userId,
+        ignoreExpiry: true,
+      });
+      if (verified.valid) {
+        files.set(verified.payload.fid, {
+          filename: verified.payload.name,
+          href: `/api/files/${createSignedFileToken(verified.payload)}?disposition=attachment`,
+        });
+      }
+    }
+  }
+  return [...files.values()];
+}
+
+/** Owner-facing task read model. Raw checkpoint contents remain server-side. */
+export function toPublicTask<
+  T extends { checkpoint: unknown; prompt: string; userId: string },
+>(task: T) {
   const { checkpoint, ...rest } = task;
   const cp = readCheckpoint(checkpoint, task.prompt);
   return {
@@ -184,5 +229,6 @@ export function toPublicTask<T extends { checkpoint: unknown; prompt: string }>(
     awaitingApproval: cp.awaitingApproval,
     modelCalls: cp.modelCalls,
     toolSteps: cp.toolSteps,
+    downloads: taskDownloads(cp, task.userId),
   };
 }

@@ -19,6 +19,7 @@ type TaskRow = {
   status: string;
   steps: TaskStep[];
   output: string | null;
+  downloads?: { filename: string; href: string }[];
   error: string | null;
   createdAt: string;
   finishedAt: string | null;
@@ -69,11 +70,12 @@ function TaskCard({
     <li className="rounded-xl border border-[color:var(--hairline)] bg-card p-4">
       <div className="flex items-start justify-between gap-3">
         <button
+          aria-expanded={open}
           className="min-w-0 text-left"
           onClick={() => setOpen((v) => !v)}
           type="button"
         >
-          <p className="truncate font-medium text-[15px]">{task.title}</p>
+          <p className="wrap-anywhere font-medium text-[15px]">{task.title}</p>
           <p className="mt-0.5 text-muted-foreground text-xs">
             {statusLabel(copy, task.status)} ·{" "}
             {new Date(task.createdAt).toLocaleString()}
@@ -109,6 +111,22 @@ function TaskCard({
         <p className="mt-3 line-clamp-6 whitespace-pre-wrap text-sm">
           {task.output}
         </p>
+      ) : null}
+      {task.downloads?.length ? (
+        <ul className="mt-3 flex flex-wrap gap-2">
+          {task.downloads.map((file) => (
+            <li className="min-w-0" key={file.href}>
+              <a
+                aria-label={`${copy.cloudDownload} ${file.filename}`}
+                className="flex min-h-11 items-center wrap-anywhere rounded-lg border border-[color:var(--hairline)] px-3 text-sm hover:bg-muted"
+                download={file.filename}
+                href={file.href}
+              >
+                {file.filename}
+              </a>
+            </li>
+          ))}
+        </ul>
       ) : null}
       {task.error ? (
         <p className="mt-3 text-red-600 text-sm">{task.error}</p>

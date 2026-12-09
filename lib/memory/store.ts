@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { ensureParitySchema } from "@/lib/db/ensure-parity-schema";
-import { asJsonParam, readJsonArrayColumn } from "@/lib/db/json-column";
+import { readJsonArrayColumn } from "@/lib/db/json-column";
 import {
   getSharedPostgresClient,
   resolveSharedPostgresUrl,
@@ -810,9 +810,10 @@ export function createPostgresMemoryStore(
       const id = randomUUID();
       try {
         const sql = await readySql();
+        // Bind tags as text, then let PostgreSQL parse the JSON array.
         const [row] = await sql`
           INSERT INTO "MemoryJournalEntry" ("id", "userId", "title", "body", "tags", "source")
-          VALUES (${id}, ${userId}, ${title.trim()}, ${body.trim()}, ${sql.json(asJsonParam(cleanTags))}, ${source})
+          VALUES (${id}, ${userId}, ${title.trim()}, ${body.trim()}, ${JSON.stringify(cleanTags)}::text::jsonb, ${source})
           RETURNING "id", "userId", "title", "body", "tags", "source", "createdAt"
         `;
         return {
@@ -855,7 +856,7 @@ export function createPostgresMemoryStore(
                 SET
                   "title" = ${title.trim()},
                   "body" = ${body.trim()},
-                  "tags" = ${sql.json(asJsonParam(cleanTags))}
+                  "tags" = ${JSON.stringify(cleanTags)}::text::jsonb
                 WHERE "userId" = ${userId} AND "id" = ${id}
                 RETURNING "id", "userId", "title", "body", "tags", "source", "createdAt"
               `

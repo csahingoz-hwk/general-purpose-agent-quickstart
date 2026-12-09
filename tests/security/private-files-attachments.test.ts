@@ -23,9 +23,64 @@ import {
   decryptFileBytes,
   encryptFileBytes,
 } from "../../lib/files/store";
+import { initialCheckpoint, toPublicTask } from "../../lib/tasks/checkpoint";
 import type { ChatMessage } from "../../lib/types";
 
 const TEST_SECRET = "test-private-file-secret-0123456789abcdef";
+
+test("task reads renew owner-only downloads from signed tool results", () => {
+  const originalSecret = process.env.AUTH_SECRET;
+  process.env.AUTH_SECRET = TEST_SECRET;
+  try {
+    const userId = "task-file-owner";
+    const file = {
+      uid: userId,
+      fid: "dashboard-file",
+      name: "dashboard.html",
+      ct: "text/html" as const,
+      size: 18,
+      ref: "pg:dashboard-file",
+    };
+    const expired = createSignedFileToken({ ...file, nowMs: 0 });
+    const otherOwner = createSignedFileToken({ ...file, uid: "another-owner" });
+    const checkpoint = initialCheckpoint("Build a dashboard");
+    checkpoint.messages.push({
+      role: "tool",
+      content: [
+        `/api/files/${expired}`,
+        `/api/files/${otherOwner}`,
+        `https://example.test/api/files/${expired}`,
+        "/api/files/fake.signature",
+      ].map((downloadUrl, index) => ({
+        type: "tool-result",
+        toolName: "buildHtmlPageOrDashboard",
+        toolCallId: `call-${index}`,
+        output: { type: "json", value: { status: "ok", downloadUrl } },
+      })),
+    });
+    const task = toPublicTask({
+      userId,
+      checkpoint,
+      prompt: "Build a dashboard",
+    });
+    assert.equal("checkpoint" in task, false);
+    assert.equal(task.downloads.length, 1);
+    const download = task.downloads[0];
+    assert.equal(download.filename, "dashboard.html");
+    assert.ok(download.href.endsWith("?disposition=attachment"));
+    const renewed = extractTokenFromPrivateFileUrl(download.href);
+    assert.ok(renewed && renewed !== expired);
+    const verified = verifySignedFileToken(renewed, { expectedUserId: userId });
+    assert.ok(verified.valid);
+    assert.equal(verified.payload.fid, file.fid);
+  } finally {
+    if (originalSecret === undefined) {
+      Reflect.deleteProperty(process.env, "AUTH_SECRET");
+    } else {
+      process.env.AUTH_SECRET = originalSecret;
+    }
+  }
+});
 
 function buildCompressedTestPdf(contentCommands: string): Uint8Array {
   const compressed = deflateSync(Buffer.from(contentCommands, "latin1"));

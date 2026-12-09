@@ -1,54 +1,76 @@
-# Autonomous Studio: first validation slice
+# Studio worker
 
-This isolated development branch does not provision or start a VM, enable billing,
-change OAuth scopes, deploy production, or claim that the full autonomous agent works.
-It introduces executable quality gates and routes Blender work away from the 8 GB Mac.
+The offline Linux runner renders standalone HTML in Chromium and builds editable
+Blender scenes with a bounded CPU preview. Each invocation uses a fresh workspace,
+separate PID and network namespaces, a cleared environment, and read-only inputs.
+The runner fails if isolation is unavailable. It publishes only the expected
+output files and caps the result size and wall time. It needs a merged-`/usr` Linux
+host with user namespaces, Bubblewrap, `unshare`, `prlimit`, and Python 3.11+.
+Install the runtime packages on a clean worker image. Keep credentials outside
+its runtime directories and apply host-level concurrency, memory and CPU limits
+before connecting it to a queue.
 
-## HTML gate
-Inside a disposable, network-isolated, credential-free worker, install Python Playwright
-and Chromium using the worker image build. Do not run untrusted generated HTML in
-the same security domain as the relay, OAuth tokens or model-provider secrets.
+## HTML
 
-    python3 ops/studio/check_html.py /workspace/task/index.html /workspace/task/evidence
+```sh
+python3 -B ops/studio/run_isolated.py html /workspace/evidence/dashboard \
+  --html /workspace/input/dashboard.html \
+  --python-packages /opt/studio/python-packages
+```
 
-Optional --chromium points to an installed executable. The evidence directory must
-not already exist. The gate is for self-contained HTML only (no remote resources);
-it captures 390x844 and 1440x900 PNGs, records a content hash, and fails on JS exceptions,
-console errors, horizontal overflow, broken images, empty body text or missing title.
-A nonzero exit, missing report or missing screenshot must fail the job. Network
-blocking is defense in depth, not a substitute for an OS-isolated browser.
-Task-specific interactions and actual visual review remain separate requirements.
+Install Python Playwright for the host Python version. The default browser is
+`/usr/bin/chromium`. For another Chromium distribution, set `--chromium-dir` to
+an operator-controlled directory containing its executable named `chromium` and
+any bundled libraries. The input HTML can embed resources. The gate checks title,
+rendered text, JavaScript and console errors, horizontal overflow, broken images,
+and blocked network requests. The JSON report includes the source SHA-256 and
+screenshots at 390×844 and 1440×900. Exit 1 means a check failed and the evidence
+is available for review.
 
-Local evidence: real Chromium 144, positive fixture passed both viewports; negative
-fixture containing a thrown JS error and 2500px-wide element failed both viewports.
-No customer or employer data was used.
+## Blender
 
-## Blender gate
-Blender is NOT installed by the existing VM provisioning script. On a separately
-approved, credential-free worker image with Blender installed, use a bounded CPU
-smoke test before enabling GPU workloads:
+```sh
+python3 -B ops/studio/run_isolated.py blender-animation /workspace/evidence/orbit \
+  --scene /workspace/input/orbit.json
+```
 
-    timeout 180s blender --background --factory-startup --python-exit-code 1 --python ops/studio/blender_smoke.py -- --output /workspace/task/blender-evidence
+Install Blender with Cycles and FFmpeg support. `blender-smoke` uses a fixed scene
+and accepts no input. `blender-scene` accepts scene JSON and produces an editable
+`.blend`, a 320×180 PNG and a report. `blender-animation` also produces a 12 fps
+H.264 motion preview and requires at least one animated object. Blender reopens
+its saved file and checks the render and every requested animation keyframe.
 
-The output directory must be new. This creates an editable scene, renders a 320x180
-PNG, reopens the saved blend, checks camera, mesh count, dimensions and nonflat
-pixels, and records evidence. It is a smoke scene, not a user-specified 3D project.
-Blender runtime is unverified in this session: no Blender executable is installed
-in the current test environment. Never claim success from code inspection alone.
+```json
+{
+  "title": "Orbit Study",
+  "objects": [
+    {
+      "name": "Gold orb",
+      "shape": "sphere",
+      "location": [-1, 0, 1],
+      "size": [0.8, 0.8, 0.8],
+      "color": [0.95, 0.55, 0.08],
+      "keyframes": [
+        {"frame": 1, "location": [-1, 0, 1]},
+        {"frame": 24, "location": [1, 0, 1.6]}
+      ]
+    }
+  ]
+}
+```
 
-## Integration gate (not yet implemented)
-- Reuse durable task leases/checkpoints; each mission gets its own isolated workspace,
-  bounded deadline and cost reservation. Keep cancellation and retry idempotent.
-- Use separate isolated job processes/containers, not the relay daemon's OS identity.
-  No access to daemon environment, metadata, tokens or other jobs. Test egress and
-  filesystem isolation rather than relying on command regex filtering.
-- Run build -> browser/render -> inspect evidence -> repair (bounded) -> deliver.
-  Store source and output hashes; do not mark success without actual evidence and
-  task-specific checks. Save files privately and export signed owner-only links.
-- Use the existing CPU VM only after isolation acceptance. GPU rendering needs
-  separately approved budget, provider quota, job timeout, idle stop and verified
-  file transfer. No GPU automatically provisioned by this branch.
-- Perform real authenticated end-to-end tests on a protected preview, then verify
-  cancellation, crash recovery, no duplicate jobs, costs and sleeping machines.
-- Never use personal cloud workers for employer material. Keep approvals for
-  externally visible actions, destructive operations and new spending.
+Supported shapes are `box`, `sphere` and `cylinder`, with up to 20 objects.
+Locations are in Blender units from −3 to 3. Object sizes are 0.1 to 4 and RGB
+channels are 0 to 1. Animated objects accept 2 to 6 location keyframes within
+frames 1 to 48. The file includes a camera, lighting, a base and a 24 fps
+timeline. Use Blender to edit the scene or render a higher-quality version.
+
+## Verification
+
+Run `python3 -B ops/studio/test_isolation.py` to check the real namespace boundary
+using synthetic host state and two consecutive invocations. Exit 2 from the
+runner indicates that the job failed or complete evidence could not be exported.
+The output directory must be new. Keep reports and artifacts private until the
+owner chooses to share them.
+
+[Development log and acceptance checklist](../../docs/AUTONOMOUS_ASSISTANT_ACCEPTANCE.md)

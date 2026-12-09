@@ -39,7 +39,7 @@ case "$POSTGRES_URL" in
   *) echo "Refusing to run against a non-local database." >&2; exit 1 ;;
 esac
 
-pnpm exec tsx lib/db/migrate.ts
+node --import tsx lib/db/migrate.ts
 node --input-type=module <<'JS'
 import postgres from 'postgres';
 import { readFileSync } from 'node:fs';
@@ -61,7 +61,7 @@ if curl --silent --fail http://localhost:3101/login > /dev/null; then
   echo "Port 3101 is already in use; stop the prior test server first." >&2
   exit 1
 fi
-node node_modules/next/dist/bin/next start > /tmp/sdk7-integration-server.log 2>&1 &
+node node_modules/next/dist/bin/next start --hostname 127.0.0.1 > /tmp/sdk7-integration-server.log 2>&1 &
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null || true' EXIT
 for attempt in $(seq 1 30); do

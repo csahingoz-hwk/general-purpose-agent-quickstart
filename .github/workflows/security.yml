@@ -77,7 +77,7 @@ jobs:
       - name: Verify SDK 7 streaming, tools, PostgreSQL History and retries on mobile
         run: pnpm test:sdk7-integration
 
-      - name: Verify premium routing, costs and OpenAI mobile integration without credits
+      - name: Verify mobile Copilot fallback when Vertex is unavailable
         env:
-          SDK7_PROVIDER: openai
+          SDK7_PROVIDER: copilot-fallback
         run: pnpm test:sdk7-integration

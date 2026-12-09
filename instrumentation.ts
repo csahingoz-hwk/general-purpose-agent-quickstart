@@ -14,6 +14,7 @@ export async function register() {
 
   if (
     process.env.NEXT_RUNTIME === "nodejs" &&
+    process.env.APP_BUILD_COMPILING !== "1" &&
     process.env.PLAYWRIGHT !== "True"
   ) {
     const { runStartupGoogleWorkspaceHealthCheck } = await import(

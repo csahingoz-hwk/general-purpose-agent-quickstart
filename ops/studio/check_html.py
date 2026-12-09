@@ -39,13 +39,18 @@ def audit(source: Path, evidence: Path, chromium: str | None = None) -> dict:
                     page.on('console', lambda msg: issues.append('Console error: ' + msg.text[:250]) if msg.type == 'error' else None)
                     page.set_content(html, wait_until='load', timeout=10000)
                     page.wait_for_timeout(300)
-                    metrics = page.evaluate('''() => ({
-                        title: document.title.trim(),
-                        textLength: (document.body?.innerText || '').trim().length,
-                        viewport: innerWidth,
-                        documentWidth: document.documentElement.scrollWidth,
-                        brokenImages: [...document.images].filter(i => !i.complete || !i.naturalWidth).length
-                    })''')
+                    metrics = page.evaluate('''() => {
+                        const root = document.documentElement;
+                        // innerText falls back to hidden text when called on a non-rendered element.
+                        const renderedText = root.checkVisibility() ? root.innerText : '';
+                        return {
+                            title: document.title.trim(),
+                            textLength: renderedText.trim().length,
+                            viewport: innerWidth,
+                            documentWidth: root.scrollWidth,
+                            brokenImages: [...document.images].filter(i => !i.complete || !i.naturalWidth).length
+                        };
+                    }''')
                     if not metrics['title']:
                         issues.append('Missing document title')
                     if not metrics['textLength']:

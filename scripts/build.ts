@@ -9,7 +9,10 @@ function main() {
   const result = spawnSync(
     process.execPath,
     [resolve("node_modules/next/dist/bin/next"), "build"],
-    { stdio: "inherit", env: process.env }
+    {
+      stdio: "inherit",
+      env: { ...process.env, APP_BUILD_COMPILING: "1" },
+    }
   );
   process.exitCode = result.status ?? 1;
 }
