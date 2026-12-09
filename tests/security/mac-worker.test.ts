@@ -59,6 +59,14 @@ test("workload policy keeps heavy jobs off the 8 GB RAM Mac mini and blocks work
   });
   assert.equal(heavyPersonal.route, "defer_heavy_to_cloud_run");
 
+  const blender = classifyTaskWorkload({
+    kind: "executor",
+    title: "Create a Blender scene",
+    prompt: "Build an editable 3D diorama and save the project.",
+    riskLevel: "low",
+  });
+  assert.equal(blender.route, "defer_heavy_to_cloud_run");
+
   const heavyWork = classifyTaskWorkload({
     kind: "executor",
     title: "Korn Ferry batch OCR",

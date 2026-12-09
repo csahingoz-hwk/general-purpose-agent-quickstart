@@ -22,7 +22,7 @@ export type WorkloadRouteDecision =
 // 8 GB RAM Mac mini rule: never run rendering, Docker/containers, video encoding,
 // multi-tab headless browser crawls, or heavy OCR batches locally.
 const HEAVY_WORKLOAD_PATTERN =
-  /\b(?:docker|container|remotion|ffmpeg|render\s+video|video\s+render|transcode|4k|1080p|batch\s+ocr|multi[-\s]?tab|crawl\s+\d+|playwright\s+batch|headless\s+cluster|gpu|fine[-\s]?tune)\b/i;
+  /\b(?:docker|container|blender|bpy|remotion|ffmpeg|render\s+video|video\s+render|transcode|4k|1080p|batch\s+ocr|multi[-\s]?tab|crawl\s+\d+|playwright\s+batch|headless\s+cluster|gpu|fine[-\s]?tune)\b/i;
 
 // Data boundary rule: Korn Ferry / employer material must never be offloaded to
 // personal Google Cloud (Cloud Run / Colab / AI Studio), DeepSeek, or free OpenRouter.
