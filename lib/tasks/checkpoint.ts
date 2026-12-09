@@ -174,9 +174,43 @@ const FILE_OUTPUT_TOOLS = new Set([
   "buildHtmlPageOrDashboard",
   "cloudExportFileToChat",
   "generateInfographic",
+  "runStudioJob",
 ]);
 const PRIVATE_DOWNLOAD =
   /^\/api\/files\/([\w-]+\.[\w-]+)(?:\?disposition=attachment)?$/;
+
+type FileResult = {
+  status?: unknown;
+  downloadUrl?: unknown;
+  artifacts?: unknown;
+} | null;
+
+function downloadCandidates(result: FileResult): unknown[] {
+  if (result?.status === "verified" && Array.isArray(result.artifacts)) {
+    return result.artifacts
+      .slice(0, 8)
+      .map((artifact) => artifact?.downloadUrl);
+  }
+  return result?.status === "ok" ? [result.downloadUrl] : [];
+}
+
+export function latestStudioCheck(messages: ModelMessage[]) {
+  for (const message of messages.toReversed()) {
+    if (message.role !== "tool") {
+      continue;
+    }
+    const studio = message.content.findLast(
+      (part) => part.type === "tool-result" && part.toolName === "runStudioJob"
+    );
+    if (studio?.type === "tool-result") {
+      return studio.output.type === "json" &&
+        (studio.output.value as FileResult)?.status === "verified"
+        ? "verified"
+        : "failed";
+    }
+  }
+  return null;
+}
 
 function taskDownloads(checkpoint: TaskCheckpoint, userId: string) {
   const files = new Map<string, { filename: string; href: string }>();
@@ -192,28 +226,23 @@ function taskDownloads(checkpoint: TaskCheckpoint, userId: string) {
       ) {
         continue;
       }
-      const result = part.output.value as {
-        status?: unknown;
-        downloadUrl?: unknown;
-      } | null;
-      const token =
-        result?.status === "ok" && typeof result.downloadUrl === "string"
-          ? PRIVATE_DOWNLOAD.exec(result.downloadUrl)?.[1]
-          : undefined;
-      if (!token) {
-        continue;
-      }
-      // Only a stored, signed tool result belonging to the authenticated task
-      // owner can renew its download. The file endpoint still enforces expiry.
-      const verified = verifySignedFileToken(token, {
-        expectedUserId: userId,
-        ignoreExpiry: true,
-      });
-      if (verified.valid) {
-        files.set(verified.payload.fid, {
-          filename: verified.payload.name,
-          href: `/api/files/${createSignedFileToken(verified.payload)}?disposition=attachment`,
+      for (const url of downloadCandidates(part.output.value as FileResult)) {
+        const token =
+          typeof url === "string" ? PRIVATE_DOWNLOAD.exec(url)?.[1] : undefined;
+        if (!token) {
+          continue;
+        }
+        // A stored tool result can renew its download only for the task owner.
+        const verified = verifySignedFileToken(token, {
+          expectedUserId: userId,
+          ignoreExpiry: true,
         });
+        if (verified.valid) {
+          files.set(verified.payload.fid, {
+            filename: verified.payload.name,
+            href: `/api/files/${createSignedFileToken(verified.payload)}?disposition=attachment`,
+          });
+        }
       }
     }
   }

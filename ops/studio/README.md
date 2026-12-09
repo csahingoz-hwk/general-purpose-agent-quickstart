@@ -65,6 +65,25 @@ channels are 0 to 1. Animated objects accept 2 to 6 location keyframes within
 frames 1 to 48. The file includes a camera, lighting, a base and a 24 fps
 timeline. Use Blender to edit the scene or render a higher-quality version.
 
+## Background tasks
+
+`node ops/studio/worker.mjs` starts the CPU Studio endpoint at `127.0.0.1:8788`.
+Run it on a patched Linux worker that passes the namespace test and has the
+runtime above. Set `STUDIO_PYTHON_PACKAGES` and `STUDIO_CHROMIUM_DIR` on the
+worker when using those runtime directories. The worker accepts one active job,
+checks signed requests, rejects replays, and stops rendering if its client
+cancels. The worker needs a private endpoint. Use HTTPS between hosts.
+
+Set `STUDIO_WORKER_URL` on the assistant's task executor and give both processes
+the same random `STUDIO_WORKER_SECRET` of at least 32 characters. The tool is
+available to background tasks only when both settings are valid. Endpoint
+settings are operator-controlled. A background task can submit one job and one
+repair. Failed checks give the model a bounded report. Verified output files
+are stored privately and appear under that task. The worker uses CPU only.
+
+Keep the runtime disabled on an existing host until its own isolation and
+resource limits pass verification. The worker does not provision or wake a VM.
+
 ## Verification
 
 Run `python3 -B ops/studio/test_isolation.py` to check the real namespace boundary

@@ -470,6 +470,7 @@ const en = {
     "Every model lane stayed busy ({reason}) after {n} retries (Gemini, then the Copilot and Mac mini backups), so the task stopped. Nothing was marked done; start it again later.",
   taskNoModelReply:
     "The task ended without a model reply, so it was marked failed instead of done.",
+  taskStudioUnverified: "The Studio job ended before its checks passed.",
   taskResultSucceeded: "✅ Task done: {title}",
   taskResultFailed: "❌ Task failed: {title}",
   taskResultAwaitingApproval: "⏸ Task needs your approval: {title}",
@@ -1452,6 +1453,8 @@ const tr: UiCopy = {
     "Tüm model hatları {n} denemeden sonra da meşguldü ({reason}; Gemini, ardından Copilot ve Mac mini yedekleri), bu yüzden görev durdu. Hiçbir şey tamamlandı olarak işaretlenmedi; daha sonra yeniden başlat.",
   taskNoModelReply:
     "Görev model yanıtı olmadan bitti, bu yüzden tamamlandı değil başarısız olarak işaretlendi.",
+  taskStudioUnverified:
+    "Studio görevi, kontroller başarıyla tamamlanmadan sona erdi.",
   taskResultSucceeded: "✅ Görev tamamlandı: {title}",
   taskResultFailed: "❌ Görev başarısız oldu: {title}",
   taskResultAwaitingApproval: "⏸ Görev onayını bekliyor: {title}",

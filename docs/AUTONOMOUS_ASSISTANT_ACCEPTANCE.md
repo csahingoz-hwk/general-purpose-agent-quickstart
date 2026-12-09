@@ -11,6 +11,8 @@
 - Verified durable task leases, resumption, no replay of a completed tool, duplicate routine claim protection, active cancellation and approval handling against fresh PostgreSQL 17.12. The multistep executor test supplied synthetic model and tool responses. The security suite passed 449 cases with one skip. The local browser readiness suite passed eight checks. Both SDK 7 browser integration modes passed using real app routes and PostgreSQL with synthetic Vertex and Copilot responses.
 - The Tasks screen now wraps long titles and lists private artifact downloads from signed tool results. The task API renews a file link only after checking the signature and matching the stored task owner. Chromium downloaded the actual HTML tool's file through the running Next.js app and PostgreSQL store, with exact bytes and filename verified. Anonymous and wrong-user requests were rejected.
 
+- Connected the isolated Studio worker to the durable executor behind operator configuration. The real PostgreSQL and HTTP integration ran a broken HTML job, repaired it once in Chromium, and saved the exact HTML plus both screenshots as private files. An unrepaired job stayed failed despite a final success claim. A separate task produced a Blender project and motion preview through the same path. The model decisions were fixtures. Worker HTTP tests also verified signed-request expiry, replay protection, and cancellation and cleanup during a real Blender render.
+
 ## Acceptance checklist
 
 | Capability | Evidence | Production acceptance still open |
@@ -20,13 +22,12 @@
 | Gmail | Connector and approval primitives are present. Existing tests cover policies and failure handling. | Owner OAuth read and draft in a protected session. Sending requires a separately approved test message. |
 | Scheduled and durable work | PostgreSQL lease, checkpoint, cancellation, duplicate prevention and routine claim tests passed locally. | Cloud dispatch while the Mac is off, resume after worker restart, result delivered once. |
 | Persistent cloud computer and browser | Existing relay reached its VM in the earlier preview. The new offline jobs passed local namespace checks and Chromium validation. | Repair and attest VM isolation, verify file persistence through VM stop and restart, prove live browser operations and owner handoff on a benign site. |
-| Websites, dashboards and apps | Standalone dashboard rendered and responded to input on two viewport sizes. Structural failure cases returned failing reports. | Model-authored artifact from a real assistant task, task-specific test, repair and private download through the protected app. |
-| Blender modeling, animation and rendering | Authored scene built in isolated Blender. Editable file, keyframes, PNG and MP4 verified on CPU. | Dispatch Studio jobs from the protected app. Expand supported modeling and render controls after accepting the existing worker. |
+| Websites, dashboards and apps | Standalone dashboard rendered and responded to input on two viewport sizes. The durable task passed one repair through real Chromium and stored the generated HTML privately. | Model-authored artifact from a real assistant task, task-specific test, repair and private download through the protected app. |
+| Blender modeling, animation and rendering | Authored scene built in isolated Blender. Editable file, keyframes, PNG and MP4 verified on CPU. | Enable and verify the connected worker on a protected cloud deployment. Expand supported modeling and render controls after accepting the existing worker. |
 | On-demand GPU and spending controls | Current Studio modes use CPU. Existing model spending rules were retained. | Approved GPU budget and provider, estimate, hard cap, timeout, cancellation, idle stop and billing reconciliation. |
-| Visual self-assessment and iterative repair | Automated structural checks and manual inspection of actual screenshots and rendered frames. | Automated visual evaluation and one bounded repair loop with artifact-level evidence. |
+| Visual self-assessment and iterative repair | Automated structural checks, one repair based on a failed report, and manual inspection of actual screenshots and rendered frames. | Live model-driven visual evaluation and repair with artifact-level evidence. |
 | Mobile task progress and downloadable files | Local Chromium tests and phone/desktop screenshots cover Tasks and readiness. A real local artifact download passed through the Tasks UI. Signed-file checks exercise owner verification and renewal. | Live owner Safari test covering progress, approvals and saved deliverables after reconnecting. |
 
 Production acceptance requires a protected owner session and appropriate access to
-the existing Google Cloud project. Studio is available as a standalone worker
-command. It is pending integration with the durable cloud dispatcher and the
-owner app. No GPU or new paid service was provisioned during this work.
+the existing Google Cloud project. Studio has a local end-to-end connection to the durable executor. The hosted
+worker still needs deployment and acceptance against the existing cloud project. No GPU or new paid service was provisioned during this work.
